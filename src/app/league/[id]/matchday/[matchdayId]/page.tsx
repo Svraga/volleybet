@@ -1,6 +1,5 @@
 import { italianDateTime } from "@/lib/dates"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { requireLeagueMember } from "@/lib/security"
 import { isDayClosed, isDayOpen } from "@/lib/matchday"
@@ -13,7 +12,7 @@ import { TriangleAlert } from "lucide-react"
 
 export default async function BettingPage({ params }: { params: Promise<{ id: string, matchdayId: string }> }) {
   const { id, matchdayId } = await params;
-  const session = await getServerSession(authOptions)
+  const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
   const league = await requireLeagueMember(id, session.user.id)
 

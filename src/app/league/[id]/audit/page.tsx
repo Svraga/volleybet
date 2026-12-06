@@ -1,7 +1,6 @@
 import { italianDateTime } from "@/lib/dates"
 import { pageNumber } from "@/lib/pagination"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card"
@@ -11,23 +10,10 @@ import { ShieldCheck } from "lucide-react"
 export default async function AuditLogPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string }> }) {
   const { id } = await params;
   const page = pageNumber((await searchParams).page)
-  const session = await getServerSession(authOptions)
+  const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    include: { leagues: true }
-  })
-
-  if (!user || !user.leagues.some(l => l.id === id)) {
-    redirect("/")
-  }
-
-  const league = await prisma.league.findUnique({
-    where: { id }
-  })
-
-  if (!league) redirect("/")
+  if (!await getLeagueForMember(id, session.user.id)) redirect("/")
 
   const logs = await prisma.auditLog.findMany({
     where: { leagueId: id },

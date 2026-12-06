@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react"
 interface SubmitButtonProps extends ButtonProps {
   loadingText?: string;
   defaultText: string;
+  isPending?: boolean;
 }
 
 export default function SubmitButton({
@@ -14,9 +15,11 @@ export default function SubmitButton({
   defaultText,
   className,
   disabled,
+  isPending = false,
   ...props
 }: SubmitButtonProps) {
-  const { pending } = useFormStatus()
+  const formStatus = useFormStatus()
+  const pending = formStatus.pending || isPending
 
   return (
     <Button

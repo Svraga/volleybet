@@ -1,6 +1,5 @@
 import { pageNumber } from "@/lib/pagination"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { requireLeagueMember } from "@/lib/security"
 import { redirect } from "next/navigation"
@@ -15,7 +14,7 @@ export default async function StatsPage({ params, searchParams }: { params: Prom
   const { round, page: rawPage } = await searchParams;
   const page = pageNumber(rawPage)
   const offset = (page - 1) * 50
-  const session = await getServerSession(authOptions)
+  const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
   const league = await requireLeagueMember(id, session.user.id)
 

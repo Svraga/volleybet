@@ -1,8 +1,6 @@
 import BottomNav from "@/components/BottomNav"
-import { prisma } from "@/lib/prisma"
 import LastLeagueTracker from "@/components/LastLeagueTracker"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
 import { redirect } from "next/navigation"
 
 export default async function LeagueLayout({
@@ -13,22 +11,13 @@ export default async function LeagueLayout({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params;
-  const session = await getServerSession(authOptions)
+  const session = await getRenderSession()
   if (!session?.user?.id) {
     redirect("/")
   }
 
-  const league = await prisma.league.findUnique({
-    where: { id },
-    include: {
-      users: {
-        where: { id: session.user.id }
-      }
-    }
-  })
-
   // Security: enforce membership on all /league/[id]/* routes
-  if (!league || league.users.length === 0) {
+  if (!await getLeagueForMember(id, session.user.id)) {
     redirect("/")
   }
 

@@ -1,7 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { requireLeagueMember } from "@/lib/security"
 import { isDayClosed } from "@/lib/matchday"
@@ -13,7 +12,7 @@ export default async function PredictionsPage({ params, searchParams }: {
 }) {
   const { id } = await params
   const { round } = await searchParams
-  const session = await getServerSession(authOptions)
+  const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
   const league = await requireLeagueMember(id, session.user.id)
   // The database predicate excludes secret predictions before they are fetched.

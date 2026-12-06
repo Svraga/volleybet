@@ -2,7 +2,7 @@
 
 import { italianDateTime } from "@/lib/dates"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import type { Match, MatchDay, Team } from "@prisma/client"
 import { Button } from "@/components/ui/Button"
 import { setMatches, openMatchDayNow } from "@/actions/matchday"
@@ -80,6 +80,7 @@ export default function AdminMatchdayPanel({
   const [selectedProxyUser, setSelectedProxyUser] = useState("")
   const activeProxyUser = usersMissing.some(user => user.id === selectedProxyUser) ? selectedProxyUser : ""
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewMatchDay>> | null>(null)
+  const [isPreviewPending, startPreview] = useTransition()
   const [draftResults, setDraftResults] = useState<Record<string, string>>({})
   const resultsRevision = useRef(0)
   const canProxyBet = !hasPublishedResults(matchDay)
@@ -282,16 +283,23 @@ export default function AdminMatchdayPanel({
             <SubmitButton
               variant="secondary"
               className="w-full uppercase font-black"
-              formNoValidate
-              formAction={async formData => {
+              type="button"
+              isPending={isPreviewPending}
+              onClick={event => {
+                // Preview reads the current form without triggering React's submit reset.
+                const form = event.currentTarget.form
+                if (!form) return
+                const formData = new FormData(form)
                 const revision = resultsRevision.current
                 setPreview(null)
-                try {
-                  const result = await previewMatchDay(leagueId, matchDay.id, formData)
-                  if (revision === resultsRevision.current) setPreview(result)
-                } catch {
-                  if (revision === resultsRevision.current) setPreview({ error: "Impossibile caricare l'anteprima. Riprova." })
-                }
+                startPreview(async () => {
+                  try {
+                    const result = await previewMatchDay(leagueId, matchDay.id, formData)
+                    if (revision === resultsRevision.current) setPreview(result)
+                  } catch {
+                    if (revision === resultsRevision.current) setPreview({ error: "Impossibile caricare l'anteprima. Riprova." })
+                  }
+                })
               }}
               defaultText="Anteprima classifica"
               loadingText="CALCOLO ANTEPRIMA..."
@@ -309,6 +317,7 @@ export default function AdminMatchdayPanel({
             <SubmitButton
               variant="primary"
               className="w-full mt-4 uppercase font-black"
+              disabled={isPreviewPending}
               defaultText={isScored ? "Ricalcola e Aggiorna Risultati" : "Termina e Calcola"}
               loadingText={isScored ? "RICALCOLO IN CORSO..." : "CALCOLANDO..."}
             />

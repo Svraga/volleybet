@@ -1,21 +1,15 @@
 import { italianDateTime } from "@/lib/dates"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import MarkNotificationsRead from "@/components/MarkNotificationsRead"
 
 export default async function NotificationsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const session = await getServerSession(authOptions)
+  const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
 
-  const league = await prisma.league.findUnique({
-    where: { id },
-    include: { users: { where: { id: session.user.id } } }
-  })
-
-  if (!league || league.users.length === 0) {
+  if (!await getLeagueForMember(id, session.user.id)) {
     redirect("/")
   }
 

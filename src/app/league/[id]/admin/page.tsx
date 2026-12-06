@@ -1,6 +1,5 @@
 import { pageNumber } from "@/lib/pagination"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import { Card, CardContent, CardTitle } from "@/components/ui/Card"
@@ -18,7 +17,7 @@ import AdminPageTour from "@/components/AdminPageTour"
 export default async function AdminPanelPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string }> }) {
   const { id } = await params;
   const page = pageNumber((await searchParams).page)
-  const session = await getServerSession(authOptions)
+  const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
 
   const league = await prisma.league.findUnique({

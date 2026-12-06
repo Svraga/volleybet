@@ -1,6 +1,5 @@
 import { italianDateTime } from "@/lib/dates"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card"
@@ -18,42 +17,28 @@ import { Medal, TriangleAlert, CircleDollarSign } from "lucide-react"
 
 export default async function LeagueDashboardPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const session = await getServerSession(authOptions)
-  if (!session?.user?.id) redirect("/")
+  const userId = (await getRenderSession())?.user?.id
+  if (!userId) redirect("/")
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
+  const league = await getLeagueForMember(id, userId)
+  if (!league) redirect("/")
 
-  })
+  const isAdmin = league.adminId === userId
 
-  const league = await prisma.league.findUnique({
-    where: { id },
-    include: { users: { where: { id: session.user.id } } }
-  })
-
-  if (!user || !league || league.users.length === 0) {
-    redirect("/")
-  }
-
-  const isAdmin = league.adminId === user.id
-
-  // Calculate total coins from ledger
-  const [balance, unreadCount] = await Promise.all([
-    prisma.ledger.aggregate({ where: { userId: user.id, leagueId: id }, _sum: { amount: true } }),
-    prisma.notification.count({ where: { userId: user.id, leagueId: id, isRead: false } }),
+  const [unreadCount, matchDays] = await Promise.all([
+    prisma.notification.count({ where: { userId, leagueId: id, isRead: false } }),
+    prisma.matchDay.findMany({
+      where: { leagueId: league.id },
+      orderBy: { number: "asc" },
+    }),
   ])
-  const currentCoins = balance._sum.amount || 0
 
-  // Fetch all matchdays
-  const matchDays = await prisma.matchDay.findMany({
-    where: { leagueId: league.id },
-    orderBy: { number: "asc" }
-  })
+  const rankings = await leagueRankings(league.id)
+  const currentCoins = rankings.find(entry => entry.user.id === userId)?.totalCoins ?? 0
+  const top3 = rankings.sort((a, b) => b.totalPoints - a.totalPoints).slice(0, 3)
 
   const openMatchDays = matchDays.filter(md => isDayOpen(md))
   const scheduledMatchDays = matchDays.filter(md => isDayScheduled(md))
-
-  const top3 = (await leagueRankings(league.id)).sort((a, b) => b.totalPoints - a.totalPoints).slice(0, 3)
 
   return (
     <main className="flex min-h-screen flex-col items-center p-6 pb-28 md:pb-12 bg-primary pt-12 relative">

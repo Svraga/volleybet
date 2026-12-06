@@ -23,6 +23,7 @@ function load(file, world) {
     '@prisma/client': { Prisma: { TransactionIsolationLevel: { Serializable: 'Serializable', ReadCommitted: 'ReadCommitted' } } },
     'next/navigation': { redirect: () => { throw redirectError; } },
     'next/cache': { revalidatePath: () => {} },
+    react: { cache: fn => fn },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
   };
   const source = fs.readFileSync(path.join(root, file), 'utf8');
@@ -791,6 +792,16 @@ test('audit fix: pending submit stays disabled even with explicit disabled=false
   assert.equal(load('src/components/SubmitButton.tsx', w).default({ defaultText: 'Save', disabled: false }).props.disabled, true);
 });
 
+test('a pending preview button stays separate from the form submission', () => {
+  const w = world(); w.modules = { 'react-dom': { useFormStatus: () => ({ pending: false }) } };
+  const button = load('src/components/SubmitButton.tsx', w).default({
+    type: 'button', isPending: true, defaultText: 'Anteprima', loadingText: 'Calcolo',
+  });
+  assert.equal(button.props.type, 'button');
+  assert.equal(button.props.disabled, true);
+  assert.equal(button.props.children.props.children[1], 'Calcolo');
+});
+
 test('audit fix: login preserves invite paths but rejects external and encoded redirects', () => {
   const { safeCallbackPath } = load('src/lib/redirects.ts', world());
   const invite = '/league/join?code=VOLLEY-' + 'A'.repeat(32);
@@ -860,18 +871,29 @@ test('audit fix: profile accuracy excludes pending predictions', async () => {
   assert.ok(rendered(tree).includes('1/1 (100%)'));
 });
 
-test('audit fix: dashboard notification badge uses the full unread count', async () => {
+test('dashboard shows the full unread count and reuses the ranking balance', async () => {
   const w = world();
-  w.db.user.findUnique = async () => ({ id: 'player', name: 'Player', ledgers: [], notifications: Array(10).fill({ isRead: false }) });
-  w.db.league.findUnique = async () => ({ ...w.league, users: [{ id: 'player' }] });
-  w.db.ledger.aggregate = async () => ({ _sum: { amount: 0 } });
+  w.db.user.findUnique = async () => { throw new Error('Dashboard should reuse the membership lookup'); };
+  w.db.league.findUnique = async ({ where }) => where.users.some.id === 'player' ? w.league : null;
+  w.db.ledger.aggregate = async () => { throw new Error('Dashboard should reuse the ranking balance'); };
+  w.db.ledger.groupBy = async ({ where }) => {
+    assert.equal(where.leagueId, 'league');
+    return [{ userId: 'player', _sum: { amount: -7 } }, { userId: 'admin', _sum: { amount: 42 } }];
+  };
   w.db.notification.count = async () => 25;
   const tree = await load('src/app/league/[id]/page.tsx', w).default({ params: Promise.resolve({ id: 'league' }) });
   const bells = [];
+  const balances = [];
   function walk(node) {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'NotificationBell') bells.push(node);
+    const children = node.props?.children;
+    if (Array.isArray(children) && children[0]?.type === 'CircleDollarSign') balances.push(children[1]);
     for (const value of Object.values(node)) if (Array.isArray(value)) value.forEach(walk); else if (value && typeof value === 'object') walk(value);
   }
-  walk(tree); assert.equal(bells[0].props.unreadCount, 25);
+  walk(tree);
+  assert.equal(bells[0].props.unreadCount, 25);
+  assert.deepEqual(balances, [-7]);
+  w.actor = 'outsider';
+  await assert.rejects(() => load('src/app/league/[id]/page.tsx', w).default({ params: Promise.resolve({ id: 'league' }) }), error => error === redirectError);
 });
