@@ -161,11 +161,11 @@ export default function AdminMatchdayPanel({
                       required
                       value={selectedTeams[i * 2]}
                       onChange={(e) => handleTeamChange(i * 2, e.target.value)}
-                      className="w-full border-[2px] border-black px-2 py-1 bg-white focus:shadow-brutal-sm outline-none font-bold text-sm truncate"
+                      className="w-full border-[2px] border-black px-2 py-1 bg-white focus:shadow-brutal-sm outline-none font-bold text-sm truncate text-black invalid:text-gray-500"
                     >
-                      <option value="" disabled className="text-gray-400">Seleziona Casa</option>
+                      <option value="" disabled className="text-gray-500">Seleziona Casa</option>
                       {teams.map(t => (
-                        <option key={`A_${i}_${t.id}`} value={t.name} disabled={(selectedTeams.includes(t.name) && selectedTeams[i * 2] !== t.name) || t.name === restingTeam}>
+                        <option key={`A_${i}_${t.id}`} value={t.name} className="enabled:text-black" disabled={(selectedTeams.includes(t.name) && selectedTeams[i * 2] !== t.name) || t.name === restingTeam}>
                           {t.name}
                         </option>
                       ))}
@@ -178,11 +178,11 @@ export default function AdminMatchdayPanel({
                       required
                       value={selectedTeams[i * 2 + 1]}
                       onChange={(e) => handleTeamChange(i * 2 + 1, e.target.value)}
-                      className="w-full border-[2px] border-black px-2 py-1 bg-white focus:shadow-brutal-sm outline-none font-bold text-sm truncate"
+                      className="w-full border-[2px] border-black px-2 py-1 bg-white focus:shadow-brutal-sm outline-none font-bold text-sm truncate text-black invalid:text-gray-500"
                     >
-                      <option value="" disabled className="text-gray-400">Seleziona Ospite</option>
+                      <option value="" disabled className="text-gray-500">Seleziona Ospite</option>
                       {teams.map(t => (
-                        <option key={`B_${i}_${t.id}`} value={t.name} disabled={(selectedTeams.includes(t.name) && selectedTeams[i * 2 + 1] !== t.name) || t.name === restingTeam}>
+                        <option key={`B_${i}_${t.id}`} value={t.name} className="enabled:text-black" disabled={(selectedTeams.includes(t.name) && selectedTeams[i * 2 + 1] !== t.name) || t.name === restingTeam}>
                           {t.name}
                         </option>
                       ))}

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { PrismaClient, Prisma } = require('@prisma/client');
+const { legacyInviteCodePattern, shortInviteCodePattern } = require('../src/lib/invite-codes.cjs');
 const prisma = new PrismaClient();
 const tables = ['Account', 'Session', 'VerificationToken', 'User', 'League', 'LeagueMember', '_LeagueMembers', 'Team', 'MatchDay', 'Match', 'Bet', 'Ledger', 'AuditLog', 'Notification', 'SecurityRateLimit'];
 
@@ -52,7 +53,10 @@ async function main() {
       deniedProbes++;
     }
   }
-  const [{ weak_invites }] = await prisma.$queryRaw`SELECT count(*)::int AS weak_invites FROM "League" WHERE "inviteCode" !~ '^VOLLEY-[0-9A-F]{32}$'`;
+  const [{ weak_invites }] = await prisma.$queryRaw`
+    SELECT count(*)::int AS weak_invites FROM "League"
+    WHERE "inviteCode" !~ ${legacyInviteCodePattern.source} AND "inviteCode" !~ ${shortInviteCodePattern.source}
+  `;
   assert.equal(weak_invites, 0);
   const [{ index_exists }] = await prisma.$queryRaw`SELECT to_regclass('public."SecurityRateLimit_expiresAt_idx"') IS NOT NULL AS index_exists`;
   assert.equal(index_exists, true);

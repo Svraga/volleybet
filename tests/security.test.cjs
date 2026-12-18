@@ -42,6 +42,7 @@ function load(file, world) {
       if (world.modules?.[name]) return world.modules[name];
       if (mocks[name]) return mocks[name];
       if (name === 'server-only') return {};
+      if (name === '@/lib/invite-codes.cjs') return require('../src/lib/invite-codes.cjs');
       if (name.startsWith('@/lib/')) return load('src/lib/' + name.split('/').at(-1) + '.ts', world);
       if (name.startsWith('@/actions/')) return load(`src/actions/${name.split('/').at(-1)}.ts`, world);
       if (name.startsWith('@/components/')) {
@@ -527,15 +528,43 @@ test('S13: invitation preview requires authentication and enforces a durable per
   const w = world(), actions = load('src/actions/league.ts', w);
   w.actor = null; await assert.rejects(() => actions.getLeaguePreview(w.league.inviteCode), /authenticated/);
   w.actor = 'player';
-  for (let i = 0; i < 10; i++) assert.equal((await actions.getLeaguePreview(w.league.inviteCode)).id, 'league');
+  for (let i = 0; i < 10; i++) assert.equal((await actions.getLeaguePreview(w.league.inviteCode.toLowerCase())).id, 'league');
   await assert.rejects(() => actions.getLeaguePreview(w.league.inviteCode), /Troppi/);
 });
 test('S13: invite rotation is admin-only and invalidates the previous capability', async () => {
   const w = world(), actions = load('src/actions/league.ts', w), oldCode = w.league.inviteCode;
   await assert.rejects(() => actions.rotateInviteCode('league'), /Unauthorized/);
   w.actor = 'admin'; await actions.rotateInviteCode('league');
-  assert.match(w.league.inviteCode, /^VOLLEY-[0-9A-F]{32}$/); assert.notEqual(w.league.inviteCode, oldCode);
+  assert.match(w.league.inviteCode, /^[A-Za-z0-9_-]{21}[AQgw]$/);
+  assert.equal((await actions.getLeaguePreview(w.league.inviteCode)).id, 'league');
   assert.ok((await actions.getLeaguePreview(oldCode)).error);
+});
+test('S13: new leagues use 22-character invite codes', async () => {
+  const w = world(), { createLeague } = load('src/actions/league.ts', w);
+  w.db.$transaction = async operation => operation(w.db);
+  w.db.league.count = async () => 0;
+  w.db.league.create = async ({ data }) => Object.assign(w.league, clone(data));
+  const data = form({ name: 'Test', homeTeam: 'A' });
+  for (const team of ['A', 'B', 'C', 'D']) data.append('teams[]', team);
+  await assert.rejects(() => createLeague(data), { redirect: true });
+  assert.match(w.league.inviteCode, /^[A-Za-z0-9_-]{21}[AQgw]$/);
+});
+
+test('S13: invite links prefill the form and short codes retain their case through enrollment', async () => {
+  const w = world(), actions = load('src/actions/league.ts', w);
+  const page = load('src/app/league/join/page.tsx', w).default;
+  const legacyCode = w.league.inviteCode;
+  const shortCode = 'aB3dE5fG7hJ9kL2mN4p-_Q';
+  for (const code of [legacyCode, shortCode]) {
+    const formElement = await page({ searchParams: Promise.resolve({ code }) });
+    assert.equal(formElement.props.initialCode, code);
+  }
+  w.league.inviteCode = shortCode;
+  w.active.delete('player');
+  assert.ok((await actions.getLeaguePreview(shortCode.toUpperCase())).error);
+  assert.equal((await actions.getLeaguePreview(` ${shortCode} `)).id, 'league');
+  await assert.rejects(() => actions.joinLeague(null, form({ inviteCode: shortCode, teamName: 'A' })), { redirect: true });
+  assert.equal(w.active.has('player'), true);
 });
 test('R01: direct stats, predictions and betting page calls reject an outsider before reading league data', async () => {
   for (const file of ['src/app/league/[id]/stats/page.tsx', 'src/app/league/[id]/predictions/page.tsx', 'src/app/league/[id]/matchday/[matchdayId]/page.tsx']) {
@@ -804,10 +833,13 @@ test('a pending preview button stays separate from the form submission', () => {
 
 test('audit fix: login preserves invite paths but rejects external and encoded redirects', () => {
   const { safeCallbackPath } = load('src/lib/redirects.ts', world());
-  const invite = '/league/join?code=VOLLEY-' + 'A'.repeat(32);
-  assert.equal(safeCallbackPath(invite), invite);
-  assert.equal(safeCallbackPath('https://volley.example' + invite, 'https://volley.example'), invite);
-  assert.equal(safeCallbackPath('https://evil.example' + invite, 'https://volley.example'), '/');
+  for (const code of ['VOLLEY-' + 'A'.repeat(32), 'aB3dE5fG7hJ9kL2mN4p-_Q']) {
+    const invite = '/league/join?code=' + code;
+    assert.equal(safeCallbackPath(invite), invite);
+    assert.equal(safeCallbackPath('https://volley.example' + invite, 'https://volley.example'), invite);
+    assert.equal(safeCallbackPath('https://evil.example' + invite, 'https://volley.example'), '/');
+    assert.equal(safeCallbackPath(invite + '&other=1'), '/');
+  }
   for (const value of ['https://evil.example', '//evil.example', '/\\evil.example', '/%2f%2fevil.example', 'javascript:alert(1)', '/league/join?code=bad']) assert.equal(safeCallbackPath(value), '/');
 });
 

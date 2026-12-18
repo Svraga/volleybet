@@ -1,3 +1,5 @@
+import { normalizeInviteCode } from "@/lib/invite-codes.cjs"
+
 // Only internal league invites are accepted as login return destinations.
 export function safeCallbackPath(value: unknown, baseUrl?: string) {
   if (typeof value !== "string" || value.length > 512) return "/"
@@ -9,7 +11,9 @@ export function safeCallbackPath(value: unknown, baseUrl?: string) {
     } catch { return "/" }
   }
   if (typeof value !== "string") return "/"
-  if (value === "/" || value === "/profile") return value
-  if (/^\/league\/join(?:\?code=VOLLEY-[0-9A-F]{32})?$/.test(value)) return value
+  if (value === "/" || value === "/profile" || value === "/league/join") return value
+  const invite = /^\/league\/join\?code=([A-Za-z0-9_-]+)$/.exec(value)
+  const code = normalizeInviteCode(invite?.[1])
+  if (code) return `/league/join?code=${code}`
   return "/"
 }

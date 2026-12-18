@@ -1,8 +1,8 @@
 // Explicit additive upgrade, not the historical SQLite migrations.
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomBytes } = require('node:crypto');
 const { PrismaClient } = require('@prisma/client');
+const { generateInviteCode, normalizeInviteCode } = require('../src/lib/invite-codes.cjs');
 const prisma = new PrismaClient();
 async function main() {
   const url = new URL(process.env.DATABASE_URL || '');
@@ -19,10 +19,10 @@ async function main() {
   // Repeat runs preserve already secure codes.
   const leagues = await prisma.league.findMany({ select: { id: true, inviteCode: true } });
   for (const league of leagues) {
-    if (/^VOLLEY-[0-9A-F]{32}$/.test(league.inviteCode)) continue;
+    if (normalizeInviteCode(league.inviteCode) === league.inviteCode) continue;
     const result = await prisma.league.updateMany({
       where: { id: league.id, inviteCode: league.inviteCode },
-      data: { inviteCode: 'VOLLEY-' + randomBytes(16).toString('hex').toUpperCase() }
+      data: { inviteCode: generateInviteCode() }
     });
     rotated += result.count;
   }

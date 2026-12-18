@@ -61,21 +61,25 @@ export default function JoinLeagueForm({ initialCode = "" }: { initialCode?: str
             Unisciti al Campionato
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-6 pt-6">
+        <CardContent className="space-y-6 px-3 pt-6 sm:px-6">
           {!leagueData ? (
             // Passo 1: Inserisci il codice
             <div className="space-y-4">
               <div className="space-y-2 text-center">
-                <label className="font-bold text-lg block">Codice Invito Lega</label>
+                <label htmlFor="invite-code" className="font-bold text-lg block">Codice Invito Lega</label>
                 <Input
+                  id="invite-code"
                   value={inviteCode}
                   onChange={(e) => {
-                    setInviteCode(e.target.value.toUpperCase())
+                    setInviteCode(e.target.value)
                     setPreviewError(null)
                   }}
                   maxLength={64}
-                  placeholder="Incolla il codice VOLLEY-..."
-                  className="text-center text-xl uppercase font-mono tracking-widest h-14"
+                  placeholder="Incolla il codice"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="h-14 px-2 text-center font-mono text-base sm:px-4 sm:text-xl"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault()

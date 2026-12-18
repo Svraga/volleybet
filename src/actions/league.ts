@@ -3,17 +3,10 @@
 import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
-import { randomBytes } from "crypto"
 import { FormError } from "@/lib/forms"
 import { recordAudit } from "@/lib/audit"
+import { generateInviteCode, normalizeInviteCode } from "@/lib/invite-codes.cjs"
 import { consumeRateLimit, formText, MAX_TEAMS, requireId, requireUserId, withLeagueTransaction } from "@/lib/security"
-
-function inviteCode(raw: unknown) {
-  if (typeof raw !== "string" || raw.length > 64) throw new Error("Codice invito non valido")
-  const code = raw.trim().toUpperCase()
-  if (!/^VOLLEY-[0-9A-F]{32}$/.test(code)) throw new Error("Codice invito non valido")
-  return code
-}
 
 export async function createLeague(formData: FormData) {
   const userId = await requireUserId()
@@ -32,7 +25,7 @@ export async function createLeague(formData: FormData) {
     if (await tx.league.count({ where: { adminId: userId } }) >= 20) throw new Error("Hai raggiunto il limite di campionati")
     return tx.league.create({ data: {
       name, homeTeam, coinName, hasOddTeams: teams.length % 2 !== 0,
-      inviteCode: "VOLLEY-" + randomBytes(16).toString("hex").toUpperCase(),
+      inviteCode: generateInviteCode(),
       adminId: userId,
       users: { connect: { id: userId } }, members: { create: { userId, teamName: homeTeam } },
       teams: { create: teams.map(name => ({ name })) },
@@ -45,8 +38,8 @@ export async function createLeague(formData: FormData) {
 export async function getLeaguePreview(inviteCodeRaw: string) {
   const userId = await requireUserId()
   await consumeRateLimit(userId, "invites", 10, 600000)
-  let code: string
-  try { code = inviteCode(inviteCodeRaw) } catch { return { error: "Codice invito non valido." } }
+  const code = normalizeInviteCode(inviteCodeRaw)
+  if (!code) return { error: "Codice invito non valido." }
   const league = await prisma.league.findUnique({
     where: { inviteCode: code }, select: { id: true, name: true, teams: { select: { name: true }, orderBy: { name: "asc" } } },
   })
@@ -57,10 +50,10 @@ export async function getLeaguePreview(inviteCodeRaw: string) {
 export async function joinLeague(_prevState: unknown, formData: FormData): Promise<{ error: string | null }> {
   const userId = await requireUserId()
   await consumeRateLimit(userId, "invites", 10, 600000)
-  let code: string
+  const code = normalizeInviteCode(formData.get("inviteCode"))
   let teamName: string
   try {
-    code = inviteCode(formText(formData, "inviteCode", 64))
+    if (!code) throw new FormError("Codice invito non valido")
     teamName = formText(formData, "teamName", 20)
   } catch { return { error: "Codice invito o squadra non validi." } }
   const preview = await prisma.league.findUnique({ where: { inviteCode: code }, select: { id: true } })
@@ -143,7 +136,7 @@ export async function rotateInviteCode(leagueId: string) {
   const userId = await requireUserId()
   requireId(leagueId)
   await withLeagueTransaction(leagueId, userId, "admin", async tx => {
-    await tx.league.update({ where: { id: leagueId }, data: { inviteCode: "VOLLEY-" + randomBytes(16).toString("hex").toUpperCase() } })
+    await tx.league.update({ where: { id: leagueId }, data: { inviteCode: generateInviteCode() } })
     await recordAudit(tx, { data: { leagueId, userId, action: "Invito rigenerato", details: "Il precedente codice invito non è più valido." } })
   })
   revalidatePath(`/league/${leagueId}`)
