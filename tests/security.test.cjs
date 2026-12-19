@@ -23,7 +23,7 @@ function load(file, world) {
     '@prisma/client': { Prisma: { TransactionIsolationLevel: { Serializable: 'Serializable', ReadCommitted: 'ReadCommitted' } } },
     'next/navigation': { redirect: () => { throw redirectError; } },
     'next/cache': { revalidatePath: () => {} },
-    react: { cache: fn => fn },
+    react: { cache: fn => fn, Suspense: 'Suspense' },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
   };
   const source = fs.readFileSync(path.join(root, file), 'utf8');
@@ -45,6 +45,7 @@ function load(file, world) {
       if (name === '@/lib/invite-codes.cjs') return require('../src/lib/invite-codes.cjs');
       if (name.startsWith('@/lib/')) return load('src/lib/' + name.split('/').at(-1) + '.ts', world);
       if (name.startsWith('@/actions/')) return load(`src/actions/${name.split('/').at(-1)}.ts`, world);
+      if (name.startsWith('./_components/')) return load(path.posix.join(path.posix.dirname(file), name + '.tsx'), world);
       if (name.startsWith('@/components/')) {
         const label = name.split('/').at(-1);
         return new Proxy({ __esModule: true, default: label }, { get: (target, key) => target[key] ?? String(key) });
@@ -92,6 +93,7 @@ function world() {
       findUnique: async ({ where }) => {
         if (where.id && where.id !== w.league.id) return null;
         if (where.inviteCode && where.inviteCode !== w.league.inviteCode) return null;
+        if (where.users && !w.active.has(where.users.some.id)) return null;
         return clone(w.league);
       }, update: async () => clone(w.league),
     },
@@ -659,16 +661,17 @@ test('scheduled days open automatically at the exact instant and close at the de
 test('page refresh timer re-arms for the deadline after the scheduled opening', () => {
   const w = world(); w.now = 1000;
   w.Clock = class extends Date { static now() { return w.now; } };
-  let nextId = 0, refreshes = 0, cleanup;
+  let nextId = 0, refreshes = 0, cleanup, focus;
   const timers = new Map();
   w.setTimeout = (fn, delay) => { const id = ++nextId; timers.set(id, { fn, at: w.now + delay }); return id; };
   w.clearTimeout = id => timers.delete(id);
-  w.window = { addEventListener() {}, removeEventListener() {} };
+  w.window = { addEventListener: (_, listener) => { focus = listener; }, removeEventListener() {} };
   w.modules = {
     react: { useEffect: fn => { cleanup = fn(); } },
     'next/navigation': { useRouter: () => ({ refresh: () => { refreshes++; } }) },
   };
-  load('src/components/MatchdayRefresh.tsx', w).default({ at: [2000, 4000] });
+  const { default: MatchdayRefresh } = load('src/components/MatchdayRefresh.tsx', w);
+  MatchdayRefresh({ at: [2000, 4000], renderedAt: w.now });
   for (const expected of [2100, 4100]) {
     assert.equal(timers.size, 1);
     const [id, timer] = timers.entries().next().value;
@@ -676,6 +679,11 @@ test('page refresh timer re-arms for the deadline after the scheduled opening', 
     timers.delete(id); w.now = timer.at; timer.fn();
   }
   assert.equal(refreshes, 2); assert.equal(timers.size, 0);
+  focus();
+  assert.equal(refreshes, 2);
+  cleanup();
+  MatchdayRefresh({ at: [4000], renderedAt: 3900 });
+  assert.equal(refreshes, 3);
   cleanup();
 });
 
@@ -903,29 +911,53 @@ test('audit fix: profile accuracy excludes pending predictions', async () => {
   assert.ok(rendered(tree).includes('1/1 (100%)'));
 });
 
-test('dashboard shows the full unread count and reuses the ranking balance', async () => {
+test('dashboard renders matchdays while rankings are pending and shares the ranking balance', { timeout: 5000 }, async () => {
   const w = world();
+  const rankingGate = Promise.withResolvers();
+  let matchdayReads = 0;
   w.db.user.findUnique = async () => { throw new Error('Dashboard should reuse the membership lookup'); };
-  w.db.league.findUnique = async ({ where }) => where.users.some.id === 'player' ? w.league : null;
   w.db.ledger.aggregate = async () => { throw new Error('Dashboard should reuse the ranking balance'); };
+  let rankingReads = 0;
   w.db.ledger.groupBy = async ({ where }) => {
+    assert.equal(matchdayReads, 1);
+    rankingReads++;
     assert.equal(where.leagueId, 'league');
+    await rankingGate.promise;
     return [{ userId: 'player', _sum: { amount: -7 } }, { userId: 'admin', _sum: { amount: 42 } }];
   };
   w.db.notification.count = async () => 25;
-  const tree = await load('src/app/league/[id]/page.tsx', w).default({ params: Promise.resolve({ id: 'league' }) });
-  const bells = [];
-  const balances = [];
-  function walk(node) {
-    if (!node || typeof node !== 'object') return;
-    if (node.type === 'NotificationBell') bells.push(node);
-    const children = node.props?.children;
-    if (Array.isArray(children) && children[0]?.type === 'CircleDollarSign') balances.push(children[1]);
-    for (const value of Object.values(node)) if (Array.isArray(value)) value.forEach(walk); else if (value && typeof value === 'object') walk(value);
+  w.db.matchDay.findMany = async ({ where, select }) => {
+    matchdayReads++;
+    assert.equal(where.leagueId, 'league');
+    assert.equal(where.status, 'OPEN');
+    assert.ok(where.deadline.gt instanceof Date);
+    assert.equal(select.id, true);
+    assert.equal(select.matches, undefined);
+    return [w.md];
+  };
+  const dashboard = load('src/app/league/[id]/page.tsx', w).default;
+  const props = { params: Promise.resolve({ id: 'league' }) };
+  function find(node, name) {
+    if (Array.isArray(node)) return node.map(child => find(child, name)).find(Boolean);
+    if (node?.type === name || node?.type?.name === name) return node;
+    return node?.props && find(node.props.children, name);
   }
-  walk(tree);
-  assert.equal(bells[0].props.unreadCount, 25);
-  assert.deepEqual(balances, [-7]);
+  const tree = await dashboard(props);
+  const notifications = find(tree, 'DashboardNotifications');
+  const bell = await notifications.type(notifications.props);
+  assert.equal(bell.props.unreadCount, 25);
+  const matchdays = find(tree, 'DashboardMatchdays');
+  const matchdaysTree = await matchdays.type(matchdays.props);
+  assert.equal(find(matchdaysTree, 'Link').props.href, '/league/league/matchday/day');
+  const balance = find(tree, 'DashboardBalance');
+  const topThree = find(tree, 'DashboardTopThree');
+  assert.equal(balance.props.rankings, topThree.props.rankings);
+  rankingGate.resolve();
+  const balanceTree = await balance.type(balance.props);
+  assert.equal(balanceTree.props.children[1], -7);
+  assert.equal(rankingReads, 1);
   w.actor = 'outsider';
-  await assert.rejects(() => load('src/app/league/[id]/page.tsx', w).default({ params: Promise.resolve({ id: 'league' }) }), error => error === redirectError);
+  await assert.rejects(() => dashboard(props), error => error === redirectError);
+  assert.equal(rankingReads, 1);
+  assert.equal(matchdayReads, 1);
 });

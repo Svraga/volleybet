@@ -3,23 +3,26 @@
 import { useEffect } from "react"
 import { useRouter } from "next/navigation"
 
-export default function MatchdayRefresh({ at, poll = false }: { at: number[]; poll?: boolean }) {
+export default function MatchdayRefresh({ at, poll = false, renderedAt }: { at: number[]; poll?: boolean; renderedAt?: number }) {
   const router = useRouter()
   const boundaries = JSON.stringify(at)
   useEffect(() => {
-    const times: number[] = JSON.parse(boundaries)
+    const times = (JSON.parse(boundaries) as number[]).sort((a, b) => a - b)
+    let checkedAt = renderedAt ?? Date.now()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const scheduleNext = () => {
+    const checkBoundaries = (forceRefresh = false) => {
+      const now = Date.now()
+      if (forceRefresh || times.some(time => checkedAt < time && time <= now)) router.refresh()
+      checkedAt = now
       clearTimeout(timer)
-      const next = times.filter(t => t > Date.now()).sort((a, b) => a - b)[0]
-      // Re-arm even when refreshed data has the same dates (opening, then deadline).
-      if (next) timer = setTimeout(() => { router.refresh(); scheduleNext() }, Math.min(next - Date.now() + 100, 2147483647))
+      const next = times.find(time => time > now)
+      if (next !== undefined) timer = setTimeout(checkBoundaries, Math.min(next - now + 100, 2147483647))
     }
-    scheduleNext()
-    const interval = poll ? setInterval(() => { if (document.visibilityState === "visible") router.refresh() }, 30000) : undefined
-    const onFocus = () => { if (poll || times.some(t => t <= Date.now())) router.refresh(); scheduleNext() }
+    checkBoundaries()
+    const interval = poll ? setInterval(() => { if (document.visibilityState === "visible") checkBoundaries(true) }, 30000) : undefined
+    const onFocus = () => checkBoundaries(poll || (renderedAt === undefined && times.some(time => time <= Date.now())))
     window.addEventListener("focus", onFocus)
     return () => { clearTimeout(timer); clearInterval(interval); window.removeEventListener("focus", onFocus) }
-  }, [boundaries, poll, router])
+  }, [boundaries, poll, renderedAt, router])
   return null
 }

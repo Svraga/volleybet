@@ -1,7 +1,6 @@
 import { pageNumber } from "@/lib/pagination"
-import { getRenderSession } from "@/lib/league-render"
+import { getRenderSession, requireLeagueForRender } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
-import { requireLeagueMember } from "@/lib/security"
 import { redirect } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card"
 import { Button } from "@/components/ui/Button"
@@ -16,16 +15,16 @@ export default async function StatsPage({ params, searchParams }: { params: Prom
   const offset = (page - 1) * 50
   const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
-  const league = await requireLeagueMember(id, session.user.id)
+  const league = await requireLeagueForRender(id, session.user.id)
 
-  const matchDays = await prisma.matchDay.findMany({
-    where: { leagueId: id, status: "SCORED" },
-    orderBy: { number: "desc" }
-  })
-
-  if (!league) redirect("/")
-
-  const stats = await leagueRankings(id, round)
+  const [matchDays, stats] = await Promise.all([
+    prisma.matchDay.findMany({
+      where: { leagueId: league.id, status: "SCORED" },
+      orderBy: { number: "desc" },
+      select: { id: true, number: true },
+    }),
+    leagueRankings(league.id, round),
+  ])
 
   const coinRanking = [...stats].sort((a, b) => b.totalCoins - a.totalCoins)
   const pointsRanking = [...stats].sort((a, b) => b.totalPoints - a.totalPoints)

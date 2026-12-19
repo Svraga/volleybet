@@ -1,7 +1,6 @@
 import { italianDateTime } from "@/lib/dates"
-import { getRenderSession } from "@/lib/league-render"
+import { getRenderSession, requireLeagueForRender } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
-import { requireLeagueMember } from "@/lib/security"
 import { isDayClosed, isDayOpen } from "@/lib/matchday"
 import MatchdayRefresh from "@/components/MatchdayRefresh"
 import { redirect } from "next/navigation"
@@ -14,9 +13,7 @@ export default async function BettingPage({ params }: { params: Promise<{ id: st
   const { id, matchdayId } = await params;
   const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
-  const league = await requireLeagueMember(id, session.user.id)
-
-  if (!league) redirect("/")
+  const league = await requireLeagueForRender(id, session.user.id)
 
   const matchDay = await prisma.matchDay.findUnique({
     where: { id: matchdayId },

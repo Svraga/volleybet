@@ -1,5 +1,5 @@
 import { pageNumber } from "@/lib/pagination"
-import { getRenderSession } from "@/lib/league-render"
+import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import { Card, CardContent, CardTitle } from "@/components/ui/Card"
@@ -20,28 +20,24 @@ export default async function AdminPanelPage({ params, searchParams }: { params:
   const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
 
-  const league = await prisma.league.findUnique({
-    where: { id }
-  })
+  const league = await getLeagueForMember(id, session.user.id)
 
   if (!league || league.adminId !== session.user.id) {
     redirect(`/league/${id}`)
   }
 
-  const matchDays = await prisma.matchDay.findMany({
-    where: { leagueId: league.id },
-    include: { matches: true },
-    orderBy: [{ status: "asc" }, { number: "desc" }], take: 21, skip: (page - 1) * 20
-  })
+  const [matchDays, latest, teams] = await Promise.all([
+    prisma.matchDay.findMany({
+      where: { leagueId: league.id },
+      include: { matches: true },
+      orderBy: [{ status: "asc" }, { number: "desc" }], take: 21, skip: (page - 1) * 20,
+    }),
+    prisma.matchDay.aggregate({ where: { leagueId: league.id }, _max: { number: true } }),
+    prisma.team.findMany({ where: { leagueId: league.id }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+  ])
 
   const hasMore = matchDays.length > 20
   matchDays.splice(20)
-  const latest = await prisma.matchDay.aggregate({ where: { leagueId: league.id }, _max: { number: true } })
-  const teams = await prisma.team.findMany({
-    where: { leagueId: league.id },
-    orderBy: { name: "asc" }
-  })
-
   const users = await prisma.user.findMany({
     where: { leagues: { some: { id: league.id } } },
     select: {
@@ -61,14 +57,12 @@ export default async function AdminPanelPage({ params, searchParams }: { params:
   // Prebind actions
   const boundCreateMatchDay = createMatchDayFromForm.bind(null, league.id)
 
-  const hasEmptyMatchDays = matchDays.some(md => md.matches.length === 0)
-
   return (
     <main className="flex min-h-screen flex-col items-center p-6 pb-28 md:pb-12 bg-secondary pt-12">
       <MatchdayRefresh at={matchDays.flatMap(md => [md.deadline.getTime(), ...(md.opensAt ? [md.opensAt.getTime()] : [])])} />
       <AdminPageTour hasMatchdays={matchDays.length > 0} />
       <div className="w-full max-w-4xl mb-8">
-        <AdminHeader leagueId={league.id} leagueName={league.name} coinName={league.coinName} hasEmptyMatchDays={hasEmptyMatchDays} />
+        <AdminHeader leagueId={league.id} leagueName={league.name} coinName={league.coinName} />
       </div>
 
       <div className="grid md:grid-cols-3 gap-8 w-full max-w-4xl">

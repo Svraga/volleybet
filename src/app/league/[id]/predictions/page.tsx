@@ -1,8 +1,7 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { getRenderSession } from "@/lib/league-render"
+import { getRenderSession, requireLeagueForRender } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
-import { requireLeagueMember } from "@/lib/security"
 import { isDayClosed } from "@/lib/matchday"
 import PredictionsBoard from "@/components/PredictionsBoard"
 import MatchdayRefresh from "@/components/MatchdayRefresh"
@@ -14,7 +13,7 @@ export default async function PredictionsPage({ params, searchParams }: {
   const { round } = await searchParams
   const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
-  const league = await requireLeagueMember(id, session.user.id)
+  const league = await requireLeagueForRender(id, session.user.id)
   // The database predicate excludes secret predictions before they are fetched.
   const closedWhere = { leagueId: league.id, OR: [{ status: { in: ["CLOSED", "SCORED"] } }, { deadline: { lte: new Date() } }] }
   const days = await prisma.matchDay.findMany({

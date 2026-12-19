@@ -11,7 +11,6 @@ interface AdminHeaderProps {
   leagueId: string
   leagueName: string
   coinName: string
-  hasEmptyMatchDays: boolean
 }
 
 export default function AdminHeader({

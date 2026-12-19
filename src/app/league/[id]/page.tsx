@@ -1,22 +1,23 @@
-import { italianDateTime } from "@/lib/dates"
-import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
-import { prisma } from "@/lib/prisma"
-import { redirect } from "next/navigation"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card"
-import { Button } from "@/components/ui/Button"
+import { Suspense } from "react"
 import Link from "next/link"
-import GuidedTour from "@/components/GuidedTour"
+import { redirect } from "next/navigation"
 import AdminButtonClient from "@/components/AdminButtonClient"
 import CopyInviteButton from "@/components/CopyInviteButton"
-import NotificationBell from "@/components/NotificationBell"
 import LeagueRules from "@/components/LeagueRules"
-import MatchdayRefresh from "@/components/MatchdayRefresh"
-import { isDayOpen, isDayScheduled } from "@/lib/matchday"
+import NotificationBell from "@/components/NotificationBell"
+import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
+import { prisma } from "@/lib/prisma"
 import { leagueRankings } from "@/lib/rankings"
-import { Medal, TriangleAlert, CircleDollarSign } from "lucide-react"
+import DashboardMatchdays, { DashboardMatchdaysFallback, getDashboardMatchdays } from "./_components/DashboardMatchdays"
+import { DashboardBalance, DashboardTopThree } from "./_components/DashboardStandings"
+
+async function DashboardNotifications({ leagueId, userId }: { leagueId: string; userId: string }) {
+  const unreadCount = await prisma.notification.count({ where: { userId, leagueId, isRead: false } })
+  return <NotificationBell leagueId={leagueId} unreadCount={unreadCount} />
+}
 
 export default async function LeagueDashboardPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+  const { id } = await params
   const userId = (await getRenderSession())?.user?.id
   if (!userId) redirect("/")
 
@@ -24,26 +25,11 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
   if (!league) redirect("/")
 
   const isAdmin = league.adminId === userId
-
-  const [unreadCount, matchDays] = await Promise.all([
-    prisma.notification.count({ where: { userId, leagueId: id, isRead: false } }),
-    prisma.matchDay.findMany({
-      where: { leagueId: league.id },
-      orderBy: { number: "asc" },
-    }),
-  ])
-
-  const rankings = await leagueRankings(league.id)
-  const currentCoins = rankings.find(entry => entry.user.id === userId)?.totalCoins ?? 0
-  const top3 = rankings.sort((a, b) => b.totalPoints - a.totalPoints).slice(0, 3)
-
-  const openMatchDays = matchDays.filter(md => isDayOpen(md))
-  const scheduledMatchDays = matchDays.filter(md => isDayScheduled(md))
+  const matchdays = getDashboardMatchdays(league.id)
+  const rankings = leagueRankings(league.id)
 
   return (
     <main className="flex min-h-screen flex-col items-center p-6 pb-28 md:pb-12 bg-primary pt-12 relative">
-      <MatchdayRefresh at={matchDays.flatMap(md => [md.deadline.getTime(), ...(md.opensAt ? [md.opensAt.getTime()] : [])])} />
-      <GuidedTour isAdmin={isAdmin} />
       <div id="tour-welcome" className="w-full max-w-4xl flex justify-between items-center mb-8 gap-4 flex-wrap">
         <div className="flex min-w-0 max-w-full items-center gap-3">
           <h1 className="min-w-0 truncate text-xl md:text-2xl font-bold uppercase bg-white border-[4px] border-black shadow-brutal px-4 py-2 inline-block -rotate-1">{league.name}</h1>
@@ -51,10 +37,10 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
         </div>
 
         <div className="flex gap-4 items-center">
-          <NotificationBell leagueId={league.id} unreadCount={unreadCount} />
-          {isAdmin && (
-            <AdminButtonClient leagueId={league.id} />
-          )}
+          <Suspense fallback={<div aria-hidden="true" className="size-11 animate-brutal-pulse border-[2px] border-black bg-gray-200" />}>
+            <DashboardNotifications leagueId={league.id} userId={userId} />
+          </Suspense>
+          {isAdmin && <AdminButtonClient leagueId={league.id} />}
         </div>
       </div>
 
@@ -62,94 +48,24 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
         <div className="flex flex-col sm:flex-row gap-4 mb-4">
           <div id="tour-coin" className="w-fit bg-white border-[3px] border-black shadow-brutal px-4 py-2 flex items-center justify-start gap-3">
             <span className="font-bold text-gray-500 text-xs sm:text-sm">{league.coinName}:</span>
-            <span className="text-xl sm:text-2xl font-bold flex items-center gap-1"><CircleDollarSign className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-500" />{Math.floor(currentCoins)}</span>
+            <Suspense fallback={<span aria-busy="true" aria-label="Caricamento saldo" className="h-7 w-12 animate-brutal-pulse bg-gray-200" />}>
+              <DashboardBalance rankings={rankings} userId={userId} />
+            </Suspense>
           </div>
         </div>
 
         <div className="w-full space-y-8">
-          <Card id="tour-open-matchdays" className="bg-secondary border-[3px] border-black shadow-brutal">
-            <CardHeader>
-              <CardTitle className="text-2xl">Scommesse Aperte</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {openMatchDays.length === 0 ? (
-                <div className="text-center py-8">
-                  <p className="text-lg font-bold">Non ci sono scommesse aperte.</p>
-                  {isAdmin && <p className="mt-2 font-bold text-sm">Vai nel Pannello Admin per creare una nuova giornata.</p>}
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {openMatchDays.map(md => (
-                    <div key={md.id} className="bg-white border-[3px] border-black p-3 sm:p-4 flex flex-row justify-between items-center gap-2 sm:gap-4 transition-all shadow-brutal hover:translate-x-[1px] hover:translate-y-[1px] hover:shadow-brutal-sm">
-                      <div>
-                        <h4 className="text-lg sm:text-xl font-bold leading-none">Giornata {md.number}</h4>
-                        <div className="mt-2 inline-flex flex-col bg-yellow-300 border-[2px] border-black px-1 sm:px-2 py-1 -rotate-2 shadow-[2px_2px_0_rgba(0,0,0,1)] text-[10px] sm:text-xs font-black uppercase">
-                          <span className="flex items-center gap-1"><TriangleAlert className="w-3 h-3 sm:w-4 sm:h-4" strokeWidth={2.5} /> Scadenza:</span>
-                          <span>{italianDateTime(md.deadline)}</span>
-                        </div>
-                      </div>
-                      <Link href={`/league/${league.id}/matchday/${md.id}`} className="shrink-0">
-                        <Button variant="primary" className="text-sm sm:text-lg uppercase font-black px-3 sm:px-6">SCOMMETTI</Button>
-                      </Link>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {scheduledMatchDays.length > 0 && <Card className="bg-white border-[3px] border-black shadow-brutal">
-            <CardHeader><CardTitle className="text-xl">Prossime aperture</CardTitle></CardHeader>
-            <CardContent className="space-y-3">
-              {scheduledMatchDays.map(md => <div key={md.id} className="border-[2px] border-black bg-yellow-100 p-3 shadow-brutal-sm">
-                <p className="font-black">Giornata {md.number}</p>
-                <p className="mt-1 text-xs font-bold">Apertura: {italianDateTime(md.opensAt!)}</p>
-                <p className="text-xs font-bold">Scadenza: {italianDateTime(md.deadline)}</p>
-              </div>)}
-            </CardContent>
-          </Card>}
+          <Suspense fallback={<DashboardMatchdaysFallback />}>
+            <DashboardMatchdays leagueId={league.id} isAdmin={isAdmin} matchdays={matchdays} />
+          </Suspense>
 
           <Link href={`/league/${league.id}/predictions`} className="block border-[3px] border-black bg-white p-4 shadow-brutal hover:bg-yellow-100">
             <span className="font-black uppercase">Confronta i pronostici →</span>
             <p className="mt-1 text-xs font-bold">Le giocate di tutti, disponibili a scommesse chiuse.</p>
           </Link>
 
-          {/* Top 3 Punti */}
-          <Card className="bg-white border-[3px] border-black shadow-brutal">
-            <CardHeader className="border-b-[3px] border-black bg-yellow-200">
-              <CardTitle className="text-xl flex justify-between items-center">
-                Top 3
-                <Link href={`/league/${league.id}/stats`}>
-                  <Button variant="primary" className="h-8 px-2 text-xs font-black uppercase">
-                    Classifica Completa →
-                  </Button>
-                </Link>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-4">
-              {top3.length === 0 ? (
-                <p className="font-bold text-gray-500 text-center">Ancora nessun punteggio.</p>
-              ) : (
-                <ul className="space-y-3">
-                  {top3.map((s, idx) => (
-                    <li key={s.user.id} className="flex justify-between items-center font-bold">
-                      <div className="flex items-center gap-3">
-                        <span className="w-8 flex justify-center">
-                          {idx === 0 ? <Medal className="w-6 h-6 text-yellow-500 fill-yellow-500" /> :
-                           idx === 1 ? <Medal className="w-6 h-6 text-gray-400 fill-gray-400" /> :
-                           <Medal className="w-6 h-6 text-amber-700 fill-amber-700" />}
-                        </span>
-                        <span className="text-lg truncate max-w-[150px] sm:max-w-[200px]">{s.user.name}</span>
-                      </div>
-                      <span className="text-xl">{s.totalPoints} pt</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
+          <DashboardTopThree leagueId={league.id} rankings={rankings} />
 
-          {/* Invito - Spostato in fondo */}
           <div id="tour-invite" className="w-full min-w-0 bg-white border-[3px] border-black shadow-brutal px-4 py-4 flex flex-col items-center justify-center text-center">
             <span className="font-bold text-gray-500 uppercase text-xs mb-1">Codice Invito Lega</span>
             <code className="block w-full min-w-0 break-all text-base font-black tracking-wider leading-relaxed select-all sm:text-lg md:text-xl">{league.inviteCode}</code>

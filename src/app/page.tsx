@@ -16,8 +16,7 @@ export default async function Home({
 }: {
   searchParams?: Promise<{ all?: string; view?: string; callbackUrl?: string }>
 }) {
-  const session = await getServerSession(authOptions)
-  const sp = searchParams ? await searchParams : {}
+  const [session, sp] = await Promise.all([getServerSession(authOptions), searchParams])
 
   if (!session?.user?.id) {
     return (
@@ -26,13 +25,13 @@ export default async function Home({
         <Card className="w-full max-w-md bg-white p-8">
           <div className="flex flex-col items-center space-y-8">
             <div className="space-y-2 text-center flex flex-col items-center">
-              <Image width={128} height={128} src="/volleybet_logo.png" alt="VolleyBet Logo" className="w-32 h-32 mb-4 border-[4px] border-black shadow-brutal rounded-full object-cover" />
+              <Image width={128} height={128} src="/icon.png" alt="VolleyBet Logo" className="w-32 h-32 mb-4 border-[4px] border-black shadow-brutal rounded-full object-cover" />
               <h1 className="text-4xl md:text-6xl font-black uppercase tracking-tight leading-none bg-white border-[4px] border-black shadow-brutal px-4 py-2 inline-block -rotate-2">
                 VolleyBet
               </h1>
             </div>
 
-            <LoginButton callbackUrl={safeCallbackPath(sp.callbackUrl)} />
+            <LoginButton callbackUrl={safeCallbackPath(sp?.callbackUrl)} />
           </div>
         </Card>
       </main>
@@ -42,7 +41,7 @@ export default async function Home({
   // User is logged in
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    include: { leagues: true }
+    select: { name: true, leagues: { select: { id: true, name: true } } }
   })
 
   // Stale session check (e.g. database wiped or user removed)
@@ -50,7 +49,7 @@ export default async function Home({
     redirect("/api/auth/signout")
   }
 
-  const showAll = sp.all === "true" || sp.view === "all"
+  const showAll = sp?.all === "true" || sp?.view === "all"
 
   if (!showAll && user?.leagues && user.leagues.length > 0) {
     const cookieStore = await cookies()

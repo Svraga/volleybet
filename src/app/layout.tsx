@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Space_Grotesk } from "next/font/google";
-import { Providers } from "@/components/Providers";
 import GlobalFooter from "@/components/GlobalFooter";
 import BrutalAlertProvider from "@/components/BrutalAlertProvider";
 import "./globals.css";
@@ -28,7 +27,7 @@ export default async function RootLayout({
       className={`${spaceGrotesk.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <Providers>{children}</Providers>
+        {children}
         <GlobalFooter />
         <BrutalAlertProvider />
       </body>
