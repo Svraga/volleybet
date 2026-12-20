@@ -1,29 +1,93 @@
 import "server-only"
+import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 
-export async function leagueRankings(leagueId: string, round?: string) {
-  const matchDay = { leagueId, status: "SCORED", ...(round ? { id: round } : {}) }
-  const [users, pointGroups, coinGroups] = await Promise.all([
-    prisma.user.findMany({
-      where: { OR: [{ leagues: { some: { id: leagueId } } }, { ledgers: { some: { leagueId } } }, { bets: { some: { match: { matchDay: { leagueId } } } } }] },
-      select: { id: true, name: true, memberships: { where: { leagueId }, select: { teamName: true } } },
-    }),
-    prisma.bet.groupBy({ by: ["userId", "pointsEarned"], where: { match: { matchDay } }, _count: { _all: true } }),
-    prisma.ledger.groupBy({ by: ["userId"], where: { leagueId, ...(round ? { matchDayId: round } : {}) }, _sum: { amount: true } }),
-  ])
-  const points = new Map<string, { total: number; exact: number; winners: number; count: number }>()
-  for (const group of pointGroups) {
-    const stats = points.get(group.userId) || { total: 0, exact: 0, winners: 0, count: 0 }
-    stats.total += (group.pointsEarned || 0) * group._count._all
-    stats.count += group._count._all
-    if (group.pointsEarned === 3) stats.exact += group._count._all
-    if ((group.pointsEarned || 0) > 0) stats.winners += group._count._all
-    points.set(group.userId, stats)
+export const rankingPageSize = 50
+
+type Leader = { id: string; name: string | null; totalPoints: number }
+type Standing = Leader & {
+  teamName: string | null
+  totalCoins: number
+  accuracy: number
+  winnerAccuracy: number
+}
+
+function leaguePoints(leagueId: string, round?: string) {
+  const scored = Prisma.sql`day.status = 'SCORED' ${round ? Prisma.sql`AND day.id = ${round}` : Prisma.empty}`
+  // Keep the historical players in the aggregate even when their bets did not score.
+  return Prisma.sql`
+    SELECT bet."userId",
+           SUM(bet."pointsEarned") FILTER (WHERE ${scored}) AS "totalPoints",
+           COUNT(*) FILTER (WHERE ${scored}) AS "scoredBets",
+           COUNT(*) FILTER (WHERE ${scored} AND bet."pointsEarned" = 3) AS "exactHits",
+           COUNT(*) FILTER (WHERE ${scored} AND bet."pointsEarned" > 0) AS "winnerHits"
+    FROM "MatchDay" day
+    JOIN "Match" match ON match."matchDayId" = day.id
+    JOIN "Bet" bet ON bet."matchId" = match.id
+    WHERE day."leagueId" = ${leagueId}
+    GROUP BY bet."userId"
+  `
+}
+
+function leaguePlayers(leagueId: string) {
+  return Prisma.sql`
+    SELECT "B" AS "userId" FROM "_LeagueMembers" WHERE "A" = ${leagueId}
+    UNION SELECT "userId" FROM points
+    UNION SELECT "userId" FROM coins
+  `
+}
+
+export function leagueTopThree(leagueId: string) {
+  return prisma.$queryRaw<Leader[]>`
+    WITH points AS (${leaguePoints(leagueId)}),
+    coins AS (SELECT "userId" FROM "Ledger" WHERE "leagueId" = ${leagueId}),
+    players AS (${leaguePlayers(leagueId)})
+    SELECT player.id, player.name, COALESCE(points."totalPoints", 0)::float8 AS "totalPoints"
+    FROM players
+    JOIN "User" player ON player.id = players."userId"
+    LEFT JOIN points ON points."userId" = player.id
+    ORDER BY "totalPoints" DESC, player.id
+    LIMIT 3
+  `
+}
+
+export async function leagueRankings(leagueId: string, round: string | undefined, offset: number) {
+  const roundFilter = round ? Prisma.sql`FILTER (WHERE "matchDayId" = ${round})` : Prisma.empty
+  const limit = rankingPageSize + 1
+  const rows = await prisma.$queryRaw<(Standing & { ranking: "points" | "coins" })[]>`
+    WITH points AS (${leaguePoints(leagueId, round)}),
+    coins AS (
+      SELECT "userId", SUM(amount) ${roundFilter} AS "totalCoins"
+      FROM "Ledger"
+      WHERE "leagueId" = ${leagueId}
+      GROUP BY "userId"
+    ),
+    players AS (${leaguePlayers(leagueId)}),
+    standings AS (
+      SELECT player.id, player.name, membership."teamName",
+             COALESCE(points."totalPoints", 0)::float8 AS "totalPoints",
+             COALESCE(coins."totalCoins", 0)::float8 AS "totalCoins",
+             COALESCE(ROUND(100.0 * points."exactHits" / NULLIF(points."scoredBets", 0)), 0)::int AS accuracy,
+             COALESCE(ROUND(100.0 * points."winnerHits" / NULLIF(points."scoredBets", 0)), 0)::int AS "winnerAccuracy"
+      FROM players
+      JOIN "User" player ON player.id = players."userId"
+      LEFT JOIN "LeagueMember" membership ON membership."userId" = player.id AND membership."leagueId" = ${leagueId}
+      LEFT JOIN points ON points."userId" = player.id
+      LEFT JOIN coins ON coins."userId" = player.id
+    )
+    SELECT *
+    FROM (
+      (SELECT standings.*, 'points' AS ranking FROM standings ORDER BY "totalPoints" DESC, id LIMIT ${limit} OFFSET ${offset})
+      UNION ALL
+      (SELECT standings.*, 'coins' AS ranking FROM standings ORDER BY "totalCoins" DESC, id LIMIT ${limit} OFFSET ${offset})
+    ) ranked_page
+    ORDER BY ranking, CASE ranking WHEN 'points' THEN "totalPoints" ELSE "totalCoins" END DESC, id
+  `
+  const points = rows.filter(row => row.ranking === "points")
+  const coins = rows.filter(row => row.ranking === "coins")
+  return {
+    points: points.slice(0, rankingPageSize),
+    coins: coins.slice(0, rankingPageSize),
+    hasMore: points.length > rankingPageSize,
   }
-  const coins = new Map(coinGroups.map(group => [group.userId, group._sum.amount || 0]))
-  return users.map(user => {
-    const p = points.get(user.id) || { total: 0, exact: 0, winners: 0, count: 0 }
-    return { user, userTeam: user.memberships[0]?.teamName, totalCoins: coins.get(user.id) || 0, totalPoints: p.total,
-      accuracy: p.count ? Math.round(p.exact / p.count * 100) : 0, winnerAccuracy: p.count ? Math.round(p.winners / p.count * 100) : 0 }
-  })
 }

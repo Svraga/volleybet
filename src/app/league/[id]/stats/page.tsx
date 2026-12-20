@@ -5,14 +5,14 @@ import { redirect } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card"
 import { Button } from "@/components/ui/Button"
 import Link from "next/link"
-import { leagueRankings } from "@/lib/rankings"
+import { leagueRankings, rankingPageSize } from "@/lib/rankings"
 
 
 export default async function StatsPage({ params, searchParams }: { params: Promise<{ id: string }>, searchParams: Promise<{ round?: string; page?: string }> }) {
   const { id } = await params;
   const { round, page: rawPage } = await searchParams;
   const page = pageNumber(rawPage)
-  const offset = (page - 1) * 50
+  const offset = (page - 1) * rankingPageSize
   const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
   const league = await requireLeagueForRender(id, session.user.id)
@@ -23,11 +23,8 @@ export default async function StatsPage({ params, searchParams }: { params: Prom
       orderBy: { number: "desc" },
       select: { id: true, number: true },
     }),
-    leagueRankings(league.id, round),
+    leagueRankings(league.id, round, offset),
   ])
-
-  const coinRanking = [...stats].sort((a, b) => b.totalCoins - a.totalCoins)
-  const pointsRanking = [...stats].sort((a, b) => b.totalPoints - a.totalPoints)
 
   return (
     <main className="flex min-h-screen flex-col items-center p-6 pb-28 md:pb-12 bg-secondary pt-12">
@@ -42,7 +39,7 @@ export default async function StatsPage({ params, searchParams }: { params: Prom
           <Button variant={!round ? "primary" : "secondary"} className="whitespace-nowrap">Classifica Generale</Button>
         </Link>
         {matchDays.map(md => (
-          <Link key={md.id} href={`/league/${league.id}/stats?round=${md.id}`}>
+          <Link key={md.id} href={`/league/${league.id}/stats?round=${md.id}`} prefetch={false}>
             <Button variant={round === md.id ? "primary" : "secondary"} className="whitespace-nowrap">
               Giornata {md.number}
             </Button>
@@ -50,7 +47,7 @@ export default async function StatsPage({ params, searchParams }: { params: Prom
         ))}
       </div>
 
-      <nav className="mb-4 flex w-full max-w-4xl justify-between font-bold">{page > 1 && <Link href={`?${round ? `round=${round}&` : ""}page=${page - 1}`}>← Precedenti</Link>}{stats.length > offset + 50 && <Link href={`?${round ? `round=${round}&` : ""}page=${page + 1}`}>Successive →</Link>}</nav>
+      <nav className="mb-4 flex w-full max-w-4xl justify-between font-bold">{page > 1 && <Link href={`?${round ? `round=${encodeURIComponent(round)}&` : ""}page=${page - 1}`}>← Precedenti</Link>}{stats.hasMore && <Link href={`?${round ? `round=${encodeURIComponent(round)}&` : ""}page=${page + 1}`}>Successive →</Link>}</nav>
       <div className={`grid ${round ? "" : "md:grid-cols-2"} gap-8 w-full max-w-4xl`}>
         <Card className="bg-white">
           <CardHeader>
@@ -58,14 +55,14 @@ export default async function StatsPage({ params, searchParams }: { params: Prom
           </CardHeader>
           <CardContent className="overflow-x-auto max-w-full">
             <ul className="space-y-4">
-              {pointsRanking.slice(offset, offset + 50).map((s, idx) => (
-                <li key={s.user.id} className="flex flex-col border-b-[3px] border-black pb-2">
+              {stats.points.map((s, idx) => (
+                <li key={s.id} className="flex flex-col border-b-[3px] border-black pb-2">
                   <div className="flex justify-between items-center">
                     <div className="flex items-center gap-4 min-w-0 flex-1">
-                      <span className="text-2xl font-bold w-8 text-gray-400 shrink-0">{idx + 1}°</span>
+                      <span className="text-2xl font-bold w-8 text-gray-400 shrink-0">{offset + idx + 1}°</span>
                       <div className="flex flex-col min-w-0">
-                        <span className="font-bold text-lg truncate min-w-0">{s.user.name}</span>
-                        <span className="text-xs font-semibold text-gray-500 uppercase truncate">{s.userTeam || league.homeTeam}</span>
+                        <span className="font-bold text-lg truncate min-w-0">{s.name}</span>
+                        <span className="text-xs font-semibold text-gray-500 uppercase truncate">{s.teamName || league.homeTeam}</span>
                       </div>
                     </div>
                     <span className="text-2xl font-bold shrink-0">{s.totalPoints} pt</span>
@@ -89,13 +86,13 @@ export default async function StatsPage({ params, searchParams }: { params: Prom
             <CardContent className="overflow-x-auto max-w-full">
               {round && <p className="mb-4 text-sm font-bold text-gray-600">Saldo netto della giornata: premi e rimborsi meno quota di partecipazione.</p>}
               <ul className="space-y-4">
-                {coinRanking.slice(offset, offset + 50).map((s, idx) => (
-                  <li key={s.user.id} className="flex justify-between items-center border-b-[3px] border-black pb-2">
+                {stats.coins.map((s, idx) => (
+                  <li key={s.id} className="flex justify-between items-center border-b-[3px] border-black pb-2">
                     <div className="flex items-center gap-4 min-w-0 flex-1">
-                      <span className="text-2xl font-bold w-8 shrink-0">{idx + 1}°</span>
+                      <span className="text-2xl font-bold w-8 shrink-0">{offset + idx + 1}°</span>
                       <div className="flex flex-col min-w-0">
-                        <span className="font-bold text-lg truncate min-w-0">{s.user.name}</span>
-                        <span className="text-xs font-semibold text-gray-500 uppercase truncate">{s.userTeam || league.homeTeam}</span>
+                        <span className="font-bold text-lg truncate min-w-0">{s.name}</span>
+                        <span className="text-xs font-semibold text-gray-500 uppercase truncate">{s.teamName || league.homeTeam}</span>
                       </div>
                     </div>
                     <span className={`text-2xl font-bold shrink-0 ${s.totalCoins >= 0 ? 'text-green-600' : 'text-red-600'}`}>

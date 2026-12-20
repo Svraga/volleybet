@@ -19,9 +19,11 @@ export default async function ProfilePage() {
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    include: {
-      leagues: true,
-      memberships: true,
+    select: {
+      id: true,
+      name: true,
+      leagues: { select: { id: true, name: true, adminId: true, homeTeam: true } },
+      memberships: { select: { leagueId: true, teamName: true } },
     }
   })
 
@@ -32,15 +34,23 @@ export default async function ProfilePage() {
   const cookieStore = await cookies()
   const lastLeagueId = cookieStore.get("lastLeagueId")?.value
   const activeLeague = user.leagues.find(l => l.id === lastLeagueId) || user.leagues[0]
+  const teamsByLeague = new Map(user.memberships.map(member => [member.leagueId, member.teamName]))
 
-  const [points, exactHits, winnerHits, totalBets, balance] = await Promise.all([
-    prisma.bet.aggregate({ where: { userId: user.id, pointsEarned: { not: null } }, _sum: { pointsEarned: true } }),
-    prisma.bet.count({ where: { userId: user.id, pointsEarned: 3 } }),
-    prisma.bet.count({ where: { userId: user.id, pointsEarned: { gt: 0 } } }),
-    prisma.bet.count({ where: { userId: user.id, pointsEarned: { not: null } } }),
+  const [scoredBets, balance] = await Promise.all([
+    prisma.bet.groupBy({ by: ["pointsEarned"], where: { userId: user.id, pointsEarned: { not: null } }, _count: { _all: true } }),
     prisma.ledger.aggregate({ where: { userId: user.id }, _sum: { amount: true } }),
   ])
-  const totalPoints = points._sum.pointsEarned || 0
+  let totalPoints = 0
+  let totalBets = 0
+  let exactHits = 0
+  let winnerHits = 0
+  for (const { pointsEarned, _count } of scoredBets) {
+    const points = pointsEarned ?? 0
+    totalPoints += points * _count._all
+    totalBets += _count._all
+    if (points === 3) exactHits += _count._all
+    if (points > 0) winnerHits += _count._all
+  }
   const globalCoins = balance._sum.amount || 0
   const accuracy = totalBets ? Math.round(exactHits / totalBets * 100) : 0
   const winnerAccuracy = totalBets ? Math.round(winnerHits / totalBets * 100) : 0
@@ -103,10 +113,9 @@ export default async function ProfilePage() {
                 <p className="font-bold">Non sei iscritto a nessun campionato.</p>
               ) : (
                 <div className="space-y-6">
-                  {user.leagues.filter((v, i, a) => a.findIndex(t => (t.id === v.id)) === i).map(league => {
+                  {user.leagues.map(league => {
                     const isAdmin = league.adminId === user.id
-                    const member = user.memberships?.find(m => m.leagueId === league.id)
-                    const teamName = member?.teamName || league.homeTeam
+                    const teamName = teamsByLeague.get(league.id) || league.homeTeam
 
                     return (
                       <div key={league.id} className="border-[3px] border-black p-4 bg-gray-50 flex flex-col gap-4 min-w-0">

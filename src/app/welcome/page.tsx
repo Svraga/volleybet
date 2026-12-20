@@ -11,7 +11,8 @@ export default async function WelcomePage({ searchParams }: { searchParams: Prom
   if (!session?.user?.id) redirect("/")
 
   const user = await prisma.user.findUnique({
-    where: { id: session.user.id }
+    where: { id: session.user.id },
+    select: { name: true },
   })
 
   if (!user) redirect("/")

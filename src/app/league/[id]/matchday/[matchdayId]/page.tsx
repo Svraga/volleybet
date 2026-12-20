@@ -16,14 +16,17 @@ export default async function BettingPage({ params }: { params: Promise<{ id: st
   const league = await requireLeagueForRender(id, session.user.id)
 
   const matchDay = await prisma.matchDay.findUnique({
-    where: { id: matchdayId },
-    include: { matches: { include: { bets: {
-      where: { userId: session.user.id },
-      select: { id: true, userId: true, predictedA: true, predictedB: true, user: { select: { name: true } } }
-    } } } }
+    where: { id: matchdayId, leagueId: league.id },
+    select: {
+      id: true, number: true, status: true, deadline: true, opensAt: true, restingTeam: true,
+      matches: { select: {
+        id: true, teamA: true, teamB: true,
+        bets: { where: { userId: session.user.id }, select: { predictedA: true, predictedB: true } },
+      } },
+    },
   })
 
-  if (!matchDay || matchDay.leagueId !== league.id) {
+  if (!matchDay) {
     redirect(`/league/${league.id}`)
   }
   if (isDayClosed(matchDay)) redirect(`/league/${league.id}/predictions?round=${matchDay.id}`)
@@ -36,6 +39,7 @@ export default async function BettingPage({ params }: { params: Promise<{ id: st
         leagueId: league.id,
       },
     },
+    select: { teamName: true },
   })
   if (!member) throw new Error("Iscrizione senza squadra: contatta l'amministratore")
   const userTeam = member.teamName
@@ -84,7 +88,7 @@ export default async function BettingPage({ params }: { params: Promise<{ id: st
               const isUserTeam = m.teamA === userTeam || m.teamB === userTeam
               if (isUserTeam) return null;
 
-              const existingBet = m.bets.find(b => b.userId === session.user.id)
+              const existingBet = m.bets[0]
               const existingValue = existingBet ? `${existingBet.predictedA}-${existingBet.predictedB}` : ""
 
               return (

@@ -7,7 +7,6 @@ import LeagueRules from "@/components/LeagueRules"
 import NotificationBell from "@/components/NotificationBell"
 import { getLeagueForMember, getRenderSession } from "@/lib/league-render"
 import { prisma } from "@/lib/prisma"
-import { leagueRankings } from "@/lib/rankings"
 import DashboardMatchdays, { DashboardMatchdaysFallback, getDashboardMatchdays } from "./_components/DashboardMatchdays"
 import { DashboardBalance, DashboardTopThree } from "./_components/DashboardStandings"
 
@@ -26,7 +25,6 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
 
   const isAdmin = league.adminId === userId
   const matchdays = getDashboardMatchdays(league.id)
-  const rankings = leagueRankings(league.id)
 
   return (
     <main className="flex min-h-screen flex-col items-center p-6 pb-28 md:pb-12 bg-primary pt-12 relative">
@@ -49,7 +47,7 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
           <div id="tour-coin" className="w-fit bg-white border-[3px] border-black shadow-brutal px-4 py-2 flex items-center justify-start gap-3">
             <span className="font-bold text-gray-500 text-xs sm:text-sm">{league.coinName}:</span>
             <Suspense fallback={<span aria-busy="true" aria-label="Caricamento saldo" className="h-7 w-12 animate-brutal-pulse bg-gray-200" />}>
-              <DashboardBalance rankings={rankings} userId={userId} />
+              <DashboardBalance leagueId={league.id} userId={userId} />
             </Suspense>
           </div>
         </div>
@@ -64,7 +62,7 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
             <p className="mt-1 text-xs font-bold">Le giocate di tutti, disponibili a scommesse chiuse.</p>
           </Link>
 
-          <DashboardTopThree leagueId={league.id} rankings={rankings} />
+          <DashboardTopThree leagueId={league.id} />
 
           <div id="tour-invite" className="w-full min-w-0 bg-white border-[3px] border-black shadow-brutal px-4 py-4 flex flex-col items-center justify-center text-center">
             <span className="font-bold text-gray-500 uppercase text-xs mb-1">Codice Invito Lega</span>

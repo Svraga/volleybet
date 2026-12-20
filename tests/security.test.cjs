@@ -20,7 +20,7 @@ function load(file, world) {
       world.sessionCalls++;
       return world.actor ? { user: { id: world.actor } } : null;
     } },
-    '@prisma/client': { Prisma: { TransactionIsolationLevel: { Serializable: 'Serializable', ReadCommitted: 'ReadCommitted' } } },
+    '@prisma/client': require('@prisma/client'),
     'next/navigation': { redirect: () => { throw redirectError; } },
     'next/cache': { revalidatePath: () => {} },
     react: { cache: fn => fn, Suspense: 'Suspense' },
@@ -32,12 +32,12 @@ function load(file, world) {
     esModuleInterop: true,
   } }).outputText;
   const context = {
-    module, exports: module.exports, console, Date: world.Clock || Date, FormData, URL, process: { env: {} },
+    module, exports: module.exports, console, Date: world.Clock || Date, FormData, URL, Response, AbortController, process: { env: {} },
     // Skip only the anti-bruteforce delay; production uses a real 2-second timer.
     setTimeout: world.setTimeout || (fn => { fn(); return 0; }),
     clearTimeout: world.clearTimeout || clearTimeout,
-    clearInterval,
-    window: world.window,
+    setInterval: world.setInterval || setInterval, clearInterval,
+    window: world.window, document: world.document, fetch: world.fetch,
     require: name => {
       if (world.modules?.[name]) return world.modules[name];
       if (mocks[name]) return mocks[name];
@@ -64,7 +64,7 @@ function world() {
   const w = {
     actor: 'player', sessionCalls: 0, bets: [], ledgers: [], logs: [], notifications: [],
     team: 'A', nextId: 0, beforeTransaction: null, beforeMatchdayRead: null,
-    league: { id: 'league', adminId: 'admin', name: 'Test', homeTeam: 'A', coinName: 'Coin',
+    league: { id: 'league', adminId: 'admin', name: 'Test', homeTeam: 'A', coinName: 'Coin', updatedAt: new Date(),
       inviteCode: 'VOLLEY-' + '1'.repeat(32), teams: ['A', 'B', 'C', 'D'].map(name => ({ name })) },
     md: { id: 'day', leagueId: 'league', number: 1, status: 'OPEN',
       deadline: new Date(Date.now() + 3600000), restingTeam: null },
@@ -573,6 +573,9 @@ test('R01: direct stats, predictions and betting page calls reject an outsider b
     const w = world(); w.actor = 'outsider'; let leaked = false;
     w.db.user.findMany = async () => { leaked = true; return []; };
     w.db.matchDay.findUnique = async () => { leaked = true; return null; };
+    w.db.matchDay.findFirst = async () => { leaked = true; return null; };
+    w.db.matchDay.findMany = async () => { leaked = true; return []; };
+    w.db.$queryRaw = async () => { leaked = true; return []; };
     await assert.rejects(() => load(file, w).default({ params: Promise.resolve({ id: 'league', matchdayId: 'day' }), searchParams: Promise.resolve({}) }), /403/);
     assert.equal(leaked, false);
   }
@@ -580,14 +583,14 @@ test('R01: direct stats, predictions and betting page calls reject an outsider b
 
 test('round standings show net coins below points, using aggregate queries and including nonparticipants', async () => {
   const w = world(); w.md.status = 'SCORED';
-  w.db.user.findMany = async () => [
-    { id: 'player', name: 'Player', memberships: [] },
-    { id: 'admin', name: 'Admin', memberships: [] },
-    { id: 'absent', name: 'Absent', memberships: [] },
-  ];
-  w.db.ledger.groupBy = async ({ where }) => {
-    assert.equal(where.leagueId, 'league'); assert.equal(where.matchDayId, 'day');
-    return [{ userId: 'player', _sum: { amount: 1 } }, { userId: 'admin', _sum: { amount: -1 } }];
+  const { Prisma } = require('@prisma/client');
+  w.db.$queryRaw = async (strings, ...values) => {
+    const query = Prisma.sql(strings, ...values);
+    assert.match(query.text, /FILTER \(WHERE "matchDayId" = \$\d+\)/);
+    assert.ok(query.values.includes('day'));
+    const make = (name, totalCoins) => ({ id: name, name, totalPoints: 0, totalCoins });
+    const standings = [make('Player', 1), make('Absent', 0), make('Admin', -1)];
+    return ['points', 'coins'].flatMap(ranking => standings.map(row => ({ ...row, ranking })));
   };
   const tree = await load('src/app/league/[id]/stats/page.tsx', w).default({ params: Promise.resolve({ id: 'league' }), searchParams: Promise.resolve({ round: 'day' }) });
   const cards = [];
@@ -730,7 +733,13 @@ test('prediction page excludes open days at the database boundary and returns mi
       assertClosedPredicate(where); assert.equal(select.matches, undefined);
       return state === 'OPEN' ? [] : [clone(w.md)];
     };
-    w.db.matchDay.findFirst = async args => { assertClosedPredicate(args.where); reads++; return readDay(args); };
+    w.db.matchDay.findFirst = async args => {
+      if (!args.select.matches) {
+        assert.equal(args.where.status, 'OPEN');
+        return state === 'OPEN' ? { deadline: w.md.deadline } : null;
+      }
+      assertClosedPredicate(args.where); reads++; return readDay(args);
+    };
     const tree = await page({ params: Promise.resolve({ id: 'league' }), searchParams: Promise.resolve({ round: 'day' }) });
     const boards = [];
     function walk(node) {
@@ -760,6 +769,69 @@ test('S09/S14: admin client props contain neither prediction values nor private 
   walk(tree); assert.equal(panels.length, 1);
   for (const user of panels[0].props.users) assert.deepEqual(Object.keys(user).sort(), ['betMatchIds', 'hasBets', 'id', 'name', 'teamName']);
   assert.equal(panels[0].props.users.find(u => u.id === 'player').hasBets, true);
+});
+
+test('admin only loads archived matchday details on request and ignores IDs outside the current league page', async () => {
+  const w = world(); w.actor = 'admin'; w.md.status = 'SCORED';
+  const findMany = w.db.matchDay.findMany;
+  const detailReads = [];
+  w.db.matchDay.findMany = async args => {
+    assert.equal(args.where.leagueId, 'league');
+    if (args.select.matches) {
+      assert.equal(args.select.coinDrawSeed, undefined);
+      detailReads.push(...args.where.id.in);
+    }
+    return findMany(args);
+  };
+  const admin = load('src/app/league/[id]/admin/page.tsx', w).default;
+  for (const day of [undefined, 'not-listed', 'day']) {
+    await admin({ params: Promise.resolve({ id: 'league' }), searchParams: Promise.resolve({ day }) });
+    assert.deepEqual(detailReads, day === 'day' ? ['day'] : []);
+  }
+});
+
+test('prediction version only exposes the timestamp of a league the session can read', async () => {
+  const w = world();
+  const { GET } = load('src/app/api/leagues/[id]/predictions-version/route.ts', w);
+  const params = Promise.resolve({ id: 'league' });
+  const get = () => GET(undefined, { params });
+  const active = await get();
+  assert.equal(active.status, 200);
+  assert.equal(active.headers.get('Cache-Control'), 'private, no-store');
+  assert.deepEqual(await active.json(), { version: w.league.updatedAt.getTime() });
+  w.actor = 'outsider';
+  assert.equal((await get()).status, 404);
+  w.actor = null;
+  assert.equal((await get()).status, 401);
+});
+
+test('the prediction refresh timer only refreshes on a changed version', async () => {
+  const w = world();
+  let version = 1, ticks, cleanup, refreshes = 0, requests = 0;
+  w.window = { addEventListener() {}, removeEventListener() {} };
+  w.document = { visibilityState: 'visible' };
+  w.setInterval = fn => { ticks = fn; };
+  w.fetch = async () => { requests++; return Response.json({ version }); };
+  w.modules = {
+    react: { useEffect: fn => { cleanup = fn(); } },
+    'next/navigation': { useRouter: () => ({ refresh: () => { refreshes++; } }) },
+  };
+  const { default: MatchdayRefresh } = load('src/components/MatchdayRefresh.tsx', w);
+  MatchdayRefresh({ at: [], revision: { url: '/api/leagues/league/predictions-version', version, poll: true } });
+  const runTick = async () => { ticks(); await new Promise(resolve => setImmediate(resolve)); };
+  try {
+    await runTick();
+    assert.equal(refreshes, 0);
+    w.document.visibilityState = 'hidden';
+    await runTick();
+    assert.equal(requests, 1);
+    w.document.visibilityState = 'visible';
+    version++;
+    await runTick();
+    await runTick();
+    assert.equal(refreshes, 1);
+    assert.equal(requests, 2);
+  } finally { cleanup(); }
 });
 test('S16: payout test entrypoint contains no database connection or destructive operations', () => {
   const source = fs.readFileSync(path.join(root, 'scripts/test-payouts.ts'), 'utf8');
@@ -897,10 +969,16 @@ test('audit fix: profile accuracy excludes pending predictions', async () => {
   const predictions = [{ pointsEarned: 3 }, { pointsEarned: null }];
   w.modules = { 'next/headers': { cookies: async () => ({ get: () => undefined }) } };
   w.db.user.findUnique = async () => ({ id: 'player', name: 'Player', leagues: [], memberships: [], ledgers: [], bets: predictions });
-  w.db.bet.aggregate = async () => ({ _sum: { pointsEarned: 3 } });
   w.db.ledger.aggregate = async () => ({ _sum: { amount: 0 } });
-  w.db.bet.count = async ({ where }) => predictions.filter(b => typeof where.pointsEarned === 'number' ? b.pointsEarned === where.pointsEarned :
-    'gt' in where.pointsEarned ? b.pointsEarned > where.pointsEarned.gt : b.pointsEarned !== null).length;
+  let reads = 0;
+  w.db.bet.groupBy = async ({ where, by }) => {
+    reads++;
+    assert.equal(by[0], 'pointsEarned');
+    assert.equal(where.userId, 'player');
+    assert.equal(where.pointsEarned.not, null);
+    return predictions.filter(b => b.pointsEarned !== where.pointsEarned.not)
+      .map(b => ({ pointsEarned: b.pointsEarned, _count: { _all: 1 } }));
+  };
   const tree = await load('src/app/profile/page.tsx', w).default();
   function rendered(node) {
     if (node == null || typeof node === 'boolean') return '';
@@ -909,21 +987,25 @@ test('audit fix: profile accuracy excludes pending predictions', async () => {
     return rendered(node.props?.children);
   }
   assert.ok(rendered(tree).includes('1/1 (100%)'));
+  assert.equal(reads, 1);
 });
 
-test('dashboard renders matchdays while rankings are pending and shares the ranking balance', { timeout: 5000 }, async () => {
+test('dashboard renders matchdays and personal balance while the top three is pending', { timeout: 5000 }, async () => {
   const w = world();
   const rankingGate = Promise.withResolvers();
   let matchdayReads = 0;
   w.db.user.findUnique = async () => { throw new Error('Dashboard should reuse the membership lookup'); };
-  w.db.ledger.aggregate = async () => { throw new Error('Dashboard should reuse the ranking balance'); };
+  w.db.ledger.aggregate = async ({ where }) => {
+    assert.equal(where.userId, 'player');
+    assert.equal(where.leagueId, 'league');
+    return { _sum: { amount: -7 } };
+  };
   let rankingReads = 0;
-  w.db.ledger.groupBy = async ({ where }) => {
+  w.db.$queryRaw = async () => {
     assert.equal(matchdayReads, 1);
     rankingReads++;
-    assert.equal(where.leagueId, 'league');
     await rankingGate.promise;
-    return [{ userId: 'player', _sum: { amount: -7 } }, { userId: 'admin', _sum: { amount: 42 } }];
+    return [{ id: 'player', name: 'Player', totalPoints: 7 }];
   };
   w.db.notification.count = async () => 25;
   w.db.matchDay.findMany = async ({ where, select }) => {
@@ -951,10 +1033,13 @@ test('dashboard renders matchdays while rankings are pending and shares the rank
   assert.equal(find(matchdaysTree, 'Link').props.href, '/league/league/matchday/day');
   const balance = find(tree, 'DashboardBalance');
   const topThree = find(tree, 'DashboardTopThree');
-  assert.equal(balance.props.rankings, topThree.props.rankings);
-  rankingGate.resolve();
+  const entries = find(topThree.type(topThree.props), 'TopThreeEntries');
+  const podium = entries.type(entries.props);
   const balanceTree = await balance.type(balance.props);
   assert.equal(balanceTree.props.children[1], -7);
+  rankingGate.resolve();
+  const podiumTree = await podium;
+  assert.equal(podiumTree.props.children[0].props.children[1].props.children[0], 7);
   assert.equal(rankingReads, 1);
   w.actor = 'outsider';
   await assert.rejects(() => dashboard(props), error => error === redirectError);

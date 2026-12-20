@@ -2,7 +2,7 @@
 
 import { italianDateTime } from "@/lib/dates"
 
-import { useEffect, useRef, useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import type { Match, MatchDay, Team } from "@prisma/client"
 import { Button } from "@/components/ui/Button"
 import { setMatches, openMatchDayNow } from "@/actions/matchday"
@@ -15,17 +15,17 @@ export default function AdminMatchdayPanel({
   leagueId,
   homeTeam,
   matchDay,
-  initiallyClosed,
-  initiallyScheduled,
+  isClosed,
+  isScheduled,
   teams,
   hasOddTeams,
   users
 }: {
   leagueId: string,
   homeTeam: string,
-  matchDay: MatchDay & { matches: Match[] },
-  initiallyClosed: boolean,
-  initiallyScheduled: boolean,
+  matchDay: Pick<MatchDay, "id" | "status" | "restingTeam" | "opensAt"> & { matches: Pick<Match, "id" | "teamA" | "teamB" | "resultA" | "resultB">[] },
+  isClosed: boolean,
+  isScheduled: boolean,
   teams: Pick<Team, "id" | "name">[],
   hasOddTeams: boolean,
   users: { id: string; name: string | null; teamName: string; hasBets: boolean; betMatchIds: string[] }[]
@@ -33,15 +33,6 @@ export default function AdminMatchdayPanel({
   const [activeTab, setActiveTab] = useState<"matches" | "results" | "proxy">("matches")
   const isMatchDayEmpty = matchDay.matches.length === 0
   const isScored = matchDay.status === "SCORED"
-  const [isClosed, setIsClosed] = useState(initiallyClosed)
-  const [isScheduled, setIsScheduled] = useState(initiallyScheduled)
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setIsClosed(matchDay.status !== "OPEN" || Date.now() >= new Date(matchDay.deadline).getTime())
-      setIsScheduled(matchDay.status === "OPEN" && !!matchDay.opensAt && Date.now() < new Date(matchDay.opensAt).getTime())
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [matchDay.status, matchDay.deadline, matchDay.opensAt])
   const hasEntries = users.some(u => u.hasBets)
   const [isEditingMatches, setIsEditingMatches] = useState(false)
 
