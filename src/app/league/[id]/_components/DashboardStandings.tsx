@@ -3,12 +3,11 @@ import Link from "next/link"
 import { CircleDollarSign, Medal } from "lucide-react"
 import { Button } from "@/components/ui/Button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card"
-import { prisma } from "@/lib/prisma"
+import { coinBalance } from "@/lib/mandatory-fees"
 import { leagueTopThree } from "@/lib/rankings"
 
 export async function DashboardBalance({ leagueId, userId }: { leagueId: string; userId: string }) {
-  const balance = await prisma.ledger.aggregate({ where: { userId, leagueId }, _sum: { amount: true } })
-  const currentCoins = balance._sum.amount ?? 0
+  const currentCoins = await coinBalance(userId, leagueId)
   return (
     <span className="text-xl sm:text-2xl font-bold flex items-center gap-1">
       <CircleDollarSign className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-500" />{Math.floor(currentCoins)}

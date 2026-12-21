@@ -23,7 +23,7 @@ export default function AdminMatchdayPanel({
 }: {
   leagueId: string,
   homeTeam: string,
-  matchDay: Pick<MatchDay, "id" | "status" | "restingTeam" | "opensAt"> & { matches: Pick<Match, "id" | "teamA" | "teamB" | "resultA" | "resultB">[] },
+  matchDay: Pick<MatchDay, "id" | "status" | "restingTeam" | "opensAt" | "mandatoryFee"> & { matches: Pick<Match, "id" | "teamA" | "teamB" | "resultA" | "resultB">[] },
   isClosed: boolean,
   isScheduled: boolean,
   teams: Pick<Team, "id" | "name">[],
@@ -74,7 +74,7 @@ export default function AdminMatchdayPanel({
   const [isPreviewPending, startPreview] = useTransition()
   const [draftResults, setDraftResults] = useState<Record<string, string>>({})
   const resultsRevision = useRef(0)
-  const canProxyBet = !hasPublishedResults(matchDay)
+  const canProxyBet = !hasPublishedResults(matchDay) && (!matchDay.mandatoryFee || (!isClosed && !isScheduled))
 
   return (
     <div className="space-y-4">
@@ -348,11 +348,15 @@ export default function AdminMatchdayPanel({
             </div>
           </div>
 
-          {!canProxyBet && <p className="text-sm font-bold">Proxy bet non disponibili: i risultati sono già stati inseriti.</p>}
+          {!canProxyBet && <p className="text-sm font-bold">{hasPublishedResults(matchDay)
+            ? "I risultati sono già stati inseriti."
+            : "In questa giornata puoi inserire pronostici per altri solo a scommesse aperte."}</p>}
           {usersMissing.length > 0 && canProxyBet && (
             <div className="border-t-[3px] border-black pt-4">
               <h4 className="font-bold mb-2 uppercase">Scommetti per altri</h4>
-              <p className="mb-3 text-xs font-bold">L’admin può inserire pronostici anche oltre la deadline, finché i risultati non sono pubblicati.</p>
+              <p className="mb-3 text-xs font-bold">{matchDay.mandatoryFee
+                ? "Inserisci i pronostici per un altro giocatore prima della scadenza."
+                : "L’admin può inserire pronostici anche dopo la scadenza, fino alla pubblicazione dei risultati."}</p>
               <form action={async (formData) => {
                 if (!activeProxyUser) return;
                 formData.append("userId", activeProxyUser);

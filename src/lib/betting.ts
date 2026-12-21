@@ -17,7 +17,7 @@ export async function saveBets(actorId: string, leagueId: string, dayId: string,
     const day = await tx.matchDay.findFirst({ where: { id: dayId, leagueId }, include: { matches: true } })
     if (!day) throw new Error("Giornata non appartenente a questo campionato")
     if (hasPublishedResults(day)) throw new Error("I risultati sono già inseriti: non puoi aggiungere pronostici")
-    if (!proxy) assertBettingOpen(day)
+    if (!proxy || day.mandatoryFee) assertBettingOpen(day)
     const existing = proxy ? await tx.bet.findMany({ where: { userId: targetId, match: { matchDayId: dayId } }, select: { matchId: true } }) : []
     const existingIds = new Set(existing.map(b => b.matchId))
     const bets: { matchId: string; predictedA: number; predictedB: number }[] = []
@@ -53,7 +53,7 @@ export async function saveBets(actorId: string, leagueId: string, dayId: string,
       } })
     }
     // Roll back slow requests that crossed the deadline while saving.
-    if (!proxy) assertBettingOpen(day)
+    if (!proxy || day.mandatoryFee) assertBettingOpen(day)
     return league.id
   })
 }

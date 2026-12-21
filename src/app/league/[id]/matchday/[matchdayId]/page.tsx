@@ -14,11 +14,12 @@ export default async function BettingPage({ params }: { params: Promise<{ id: st
   const session = await getRenderSession()
   if (!session?.user?.id) redirect("/")
   const league = await requireLeagueForRender(id, session.user.id)
+  if (league.closedAt) redirect(`/league/${id}/finale`)
 
   const matchDay = await prisma.matchDay.findUnique({
     where: { id: matchdayId, leagueId: league.id },
     select: {
-      id: true, number: true, status: true, deadline: true, opensAt: true, restingTeam: true,
+      id: true, number: true, status: true, deadline: true, opensAt: true, restingTeam: true, mandatoryFee: true,
       matches: { select: {
         id: true, teamA: true, teamB: true,
         bets: { where: { userId: session.user.id }, select: { predictedA: true, predictedB: true } },
@@ -76,6 +77,11 @@ export default async function BettingPage({ params }: { params: Promise<{ id: st
             <p className="text-xs font-bold text-gray-600 mt-1">La partita della tua squadra non è visibile per evitare conflitti d&apos;interesse.</p>
           )}
         </div>
+        {matchDay.mandatoryFee && matchDay.matches.some(match => match.teamA !== userTeam && match.teamB !== userTeam) && (
+          <p className="w-full border-[3px] border-black bg-yellow-100 p-3 text-center text-sm font-bold shadow-brutal-sm">
+            Quota obbligatoria di 1 {league.coinName}. Se salti la giornata, la quota viene addebitata alla scadenza.
+          </p>
+        )}
       </div>
 
       <Card className="w-full max-w-3xl bg-white border-[4px] border-black shadow-brutal">

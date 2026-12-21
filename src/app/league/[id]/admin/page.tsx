@@ -26,6 +26,7 @@ export default async function AdminPanelPage({ params, searchParams }: { params:
   if (!league || league.adminId !== session.user.id) {
     redirect(`/league/${id}`)
   }
+  if (league.closedAt) redirect(`/league/${id}/finale`)
 
   const renderedAt = new Date().getTime()
   const [days, latest] = await Promise.all([
@@ -44,7 +45,7 @@ export default async function AdminPanelPage({ params, searchParams }: { params:
     prisma.matchDay.findMany({
       where: { leagueId: league.id, id: { in: detailIds } },
       select: {
-        id: true, status: true, restingTeam: true, deadline: true, opensAt: true,
+        id: true, status: true, restingTeam: true, deadline: true, opensAt: true, mandatoryFee: true,
         matches: { select: { id: true, teamA: true, teamB: true, resultA: true, resultB: true } },
       },
     }),
@@ -87,7 +88,7 @@ export default async function AdminPanelPage({ params, searchParams }: { params:
       <MatchdayRefresh at={matchDays.flatMap(md => [md.deadline.getTime(), ...(md.opensAt ? [md.opensAt.getTime()] : [])])} renderedAt={renderedAt} />
       <AdminPageTour hasMatchdays={matchDays.length > 0} />
       <div className="w-full max-w-4xl mb-8">
-        <AdminHeader leagueId={league.id} leagueName={league.name} coinName={league.coinName} />
+        <AdminHeader leagueId={league.id} leagueName={league.name} coinName={league.coinName} mandatoryFee={league.mandatoryFee} registrationsClosed={league.registrationsClosed} />
       </div>
 
       <div className="grid md:grid-cols-3 gap-8 w-full max-w-4xl">
@@ -134,8 +135,8 @@ export default async function AdminPanelPage({ params, searchParams }: { params:
                     })}
                   />
                   <div className="flex flex-col items-center gap-3 pt-4 border-t-[4px] border-black border-dashed mt-4">
-                    {!hasPublishedResults(detail) && <ChangeDeadlineButton leagueId={league.id} matchDayId={md.id} deadline={detail.deadline.toISOString()} opensAt={detail.opensAt?.toISOString() ?? null} closed={isDayClosed(detail, renderedAt)} />}
-                    {detail.status === "OPEN" && !isDayClosed(detail, renderedAt) && <DeleteMatchDayButton leagueId={league.id} matchDayId={md.id} />}
+                    {!hasPublishedResults(detail) && !(detail.mandatoryFee && detail.matches.length && isDayClosed(detail, renderedAt)) && <ChangeDeadlineButton leagueId={league.id} matchDayId={md.id} deadline={detail.deadline.toISOString()} opensAt={detail.opensAt?.toISOString() ?? null} closed={isDayClosed(detail, renderedAt)} />}
+                    {detail.status !== "SCORED" && (!detail.matches.length || !isDayClosed(detail, renderedAt)) && <DeleteMatchDayButton leagueId={league.id} matchDayId={md.id} />}
                   </div>
                 </CardContent>
               </details> : <Link className="block" prefetch={false} href={`?page=${page}&day=${encodeURIComponent(md.id)}#day-${md.id}`}>{heading}</Link>}

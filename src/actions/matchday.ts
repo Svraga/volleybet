@@ -44,11 +44,11 @@ export async function createMatchDay(leagueId: string, formData: FormData) {
   if (openingMode !== "now" && openingMode !== "scheduled") throw new ScheduleError("Modalità di apertura non valida.")
   const opensAt = openingMode === "scheduled" ? futureDate(formText(formData, "opensAt", 40), "Apertura") : null
   if (opensAt && opensAt >= deadline) throw new ScheduleError("L'apertura deve precedere la scadenza.")
-  await withLeagueTransaction(leagueId, userId, "admin", async tx => {
+  await withLeagueTransaction(leagueId, userId, "admin", async (tx, league) => {
     if (opensAt && opensAt.getTime() <= Date.now()) throw new ScheduleError("L'orario di apertura è già passato. Scegli un orario futuro oppure Apri subito.")
     if (await tx.matchDay.findFirst({ where: { leagueId, number } })) throw new Error("Questa giornata esiste già")
     if (await tx.matchDay.count({ where: { leagueId } }) >= 1000) throw new Error("Limite di giornate raggiunto")
-    await tx.matchDay.create({ data: { leagueId, number, deadline, opensAt } })
+    await tx.matchDay.create({ data: { leagueId, number, deadline, opensAt, mandatoryFee: league.mandatoryFee } })
     await recordAudit(tx, { data: { leagueId, userId, action: "Creata Giornata", details: `Giornata ${number} creata.` } })
     const users = await tx.user.findMany({ where: { leagues: { some: { id: leagueId } } }, select: { id: true } })
     await tx.notification.createMany({ data: users.map(u => ({
@@ -120,13 +120,16 @@ export async function addMatch(leagueId: string, matchDayId: string, formData: F
 export async function deleteMatchDay(leagueId: string, matchDayId: string) {
   const userId = await requireUserId()
   await withLeagueTransaction(leagueId, userId, "admin", async tx => {
-    const day = await editableDay(tx, leagueId, matchDayId)
+    const day = await tx.matchDay.findFirst({ where: { id: requireId(matchDayId), leagueId }, include: { _count: { select: { matches: true } } } })
+    if (!day) throw new Error("Giornata non appartenente a questo campionato")
+    const empty = day.status !== "SCORED" && day._count.matches === 0
+    if (!empty) assertDayEditable(day)
     await tx.bet.deleteMany({ where: { match: { matchDayId } } })
     await tx.ledger.deleteMany({ where: { leagueId, matchDayId } })
     await tx.match.deleteMany({ where: { matchDayId } })
     await tx.matchDay.delete({ where: { id: matchDayId } })
     await recordAudit(tx, { data: { leagueId, userId, action: "Eliminata Giornata", details: `Giornata ${day.number} eliminata e quote annullate.` } })
-    assertDayEditable(day)
+    if (!empty) assertDayEditable(day)
   })
   refresh(leagueId)
 }
@@ -138,6 +141,9 @@ export async function updateDeadline(leagueId: string, matchDayId: string, formD
     const day = await tx.matchDay.findFirst({ where: { id: requireId(matchDayId), leagueId }, include: { matches: true } })
     if (!day) throw new Error("Giornata non appartenente a questo campionato")
     if (hasPublishedResults(day)) throw new ScheduleError("Non puoi cambiare la scadenza dopo l'inserimento dei risultati.")
+    if (day.mandatoryFee && day.deadline.getTime() <= Date.now() && day.matches.length) {
+      throw new ScheduleError("La scadenza è superata e le quote obbligatorie sono già dovute.")
+    }
     if (day.opensAt && deadline <= day.opensAt) throw new ScheduleError("La scadenza deve essere successiva all'apertura.")
     await tx.matchDay.update({ where: { id: matchDayId }, data: { deadline, status: "OPEN" } })
     await recordAudit(tx, { data: {

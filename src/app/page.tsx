@@ -41,7 +41,7 @@ export default async function Home({
   // User is logged in
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { name: true, leagues: { select: { id: true, name: true } } }
+    select: { name: true, leagues: { select: { id: true, name: true, closedAt: true, archivedAt: true } } }
   })
 
   // Stale session check (e.g. database wiped or user removed)
@@ -50,17 +50,15 @@ export default async function Home({
   }
 
   const showAll = sp?.all === "true" || sp?.view === "all"
+  const listedLeagues = user.leagues.filter(league => !league.archivedAt)
+  const archivedLeagues = user.leagues.filter(league => league.archivedAt)
 
-  if (!showAll && user?.leagues && user.leagues.length > 0) {
+  if (!showAll && listedLeagues.length > 0) {
     const cookieStore = await cookies()
     const lastLeagueId = cookieStore.get("lastLeagueId")?.value
-    const belongsToLastLeague = lastLeagueId && user.leagues.some(l => l.id === lastLeagueId)
-
-    if (belongsToLastLeague) {
-      redirect(`/league/${lastLeagueId}`)
-    } else {
-      redirect(`/league/${user.leagues[0].id}`)
-    }
+    const destination = listedLeagues.find(league => league.id === lastLeagueId)
+      ?? listedLeagues.find(league => !league.closedAt)
+    if (destination) redirect(`/league/${destination.id}`)
   }
 
   return (
@@ -94,21 +92,34 @@ export default async function Home({
         </div>
       )}
 
-      {user?.leagues && user.leagues.length > 0 && (
+      {listedLeagues.length > 0 && (
         <div className="w-full max-w-4xl mb-12">
           <h2 className="text-2xl font-black uppercase mb-6 bg-yellow-300 px-3 py-1 inline-block border-[3px] border-black -rotate-1 shadow-brutal-sm">
             I Tuoi Campionati
           </h2>
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-6">
-            {user.leagues.map(league => (
-              <Link href={`/league/${league.id}`} key={league.id} className="block">
+            {listedLeagues.map(league => (
+              <Link href={`/league/${league.id}${league.closedAt ? "/finale" : ""}`} key={league.id} className="block">
                 <Card className="bg-white border-[3px] border-black shadow-brutal hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-brutal-sm transition-all h-full flex flex-col justify-center text-center p-6">
                   <h3 className="text-xl font-bold uppercase">{league.name}</h3>
+                  {league.closedAt && <span className="mt-2 text-sm font-bold">Classifiche finali</span>}
                 </Card>
               </Link>
             ))}
           </div>
         </div>
+      )}
+      {archivedLeagues.length > 0 && (
+        <section className="mb-12 w-full max-w-4xl">
+          <h2 className="mb-4 inline-block -rotate-1 border-[3px] border-black bg-white px-3 py-1 text-xl font-black uppercase shadow-brutal-sm">Archivio campionati</h2>
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {archivedLeagues.map(league => (
+              <li key={league.id}>
+                <Link href={`/league/${league.id}/finale`} className="block border-[3px] border-black bg-white p-3 font-black shadow-brutal-sm hover:bg-yellow-100">{league.name} <span aria-hidden="true">→</span></Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <div className="grid md:grid-cols-2 gap-8 w-full max-w-4xl">

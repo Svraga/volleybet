@@ -1,6 +1,7 @@
 import "server-only"
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
+import { effectiveLedger } from "@/lib/mandatory-fees"
 
 export const rankingPageSize = 50
 
@@ -51,15 +52,14 @@ export function leagueTopThree(leagueId: string) {
   `
 }
 
-export async function leagueRankings(leagueId: string, round: string | undefined, offset: number) {
+export async function leagueRankings(leagueId: string, round: string | undefined, offset: number, pageSize: number | null = rankingPageSize) {
   const roundFilter = round ? Prisma.sql`FILTER (WHERE "matchDayId" = ${round})` : Prisma.empty
-  const limit = rankingPageSize + 1
+  const limit = pageSize === null ? Prisma.sql`ALL` : Prisma.sql`${pageSize + 1}`
   const rows = await prisma.$queryRaw<(Standing & { ranking: "points" | "coins" })[]>`
     WITH points AS (${leaguePoints(leagueId, round)}),
     coins AS (
       SELECT "userId", SUM(amount) ${roundFilter} AS "totalCoins"
-      FROM "Ledger"
-      WHERE "leagueId" = ${leagueId}
+      FROM (${effectiveLedger({ leagueId })}) movements
       GROUP BY "userId"
     ),
     players AS (${leaguePlayers(leagueId)}),
@@ -85,9 +85,10 @@ export async function leagueRankings(leagueId: string, round: string | undefined
   `
   const points = rows.filter(row => row.ranking === "points")
   const coins = rows.filter(row => row.ranking === "coins")
+  if (pageSize === null) return { points, coins, hasMore: false }
   return {
-    points: points.slice(0, rankingPageSize),
-    coins: coins.slice(0, rankingPageSize),
-    hasMore: points.length > rankingPageSize,
+    points: points.slice(0, pageSize),
+    coins: coins.slice(0, pageSize),
+    hasMore: points.length > pageSize,
   }
 }

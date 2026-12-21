@@ -3,11 +3,12 @@
 import { useId, useRef } from "react"
 import { ScrollText, X } from "lucide-react"
 
-export default function LeagueRules({ coinName }: { coinName: string }) {
+export default function LeagueRules({ coinName, mandatoryFee }: { coinName: string; mandatoryFee: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const sections = [
     { title: "Scommesse", text: `Partecipare a una giornata costa 1 ${coinName}, addebitato una sola volta quando salvi il primo pronostico. Puoi inserire o modificare le tue giocate dall’apertura fino alla scadenza, senza ulteriori costi. I risultati ammessi sono 3-0, 3-1, 3-2, 2-3, 1-3 e 0-3.` },
+    { title: "Quota obbligatoria", text: `Impostazione per le prossime aperture: ${mandatoryFee ? "attiva" : "disattivata"}. Nelle giornate a quota obbligatoria, chi può pronosticare versa 1 ${coinName}. Se salti la giornata, la quota entra nel montepremi alla scadenza e il tuo saldo può diventare negativo. Chi salta non concorre ai premi. Se nessuno ottiene punti, tutte le quote vengono rimborsate. La regola della singola giornata è indicata nel calendario.` },
     { title: "Squadra di appartenenza", text: "Non puoi scommettere sulla partita della tua squadra. Se la tua squadra riposa, puoi pronosticare su tutte le partite della giornata. La squadra scelta all’iscrizione resta fissa anche se esci e rientri nella lega." },
     { title: "Punti e classifica", text: "Risultato esatto: 3 punti. Vincente corretta ma risultato diverso: 1 punto. Vincente sbagliata: 0 punti. La classifica punti somma i punti delle giornate calcolate. La classifica dei coin considera invece quote e premi: sono due classifiche distinte." },
     { title: "Premi e rimborsi", text: `Le quote della giornata formano il montepremi, distribuito interamente in ${coinName} interi. Con un solo vincitore, il primo riceve il montepremi meno l’eventuale premio ai secondi. I secondi ricevono al massimo 1 ${coinName} ciascuno, solo con un montepremi di almeno 3 e lasciando al primo più della metà: se i coin non bastano per tutti, si sorteggiano i destinatari tra i secondi a pari merito. Più primi a pari punti ricevono una quota intera uguale; ogni coin rimasto viene sorteggiato tra loro, al massimo uno extra a persona. Con 8 coin e 5 primi, tre ricevono 2 coin e due ricevono 1 coin. Il sorteggio è registrato nel log e resta stabile al ricalcolo; se cambiano i giocatori a pari merito, cambia la ripartizione. Se tutti ottengono 0 punti, le quote vengono rimborsate. I coin sono virtuali.` },

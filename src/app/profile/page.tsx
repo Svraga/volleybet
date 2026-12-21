@@ -12,17 +12,22 @@ import DeleteLeagueForm from "@/components/DeleteLeagueForm"
 import BottomNav from "@/components/BottomNav"
 import UpdateNicknameForm from "@/components/UpdateNicknameForm"
 import { cookies } from "next/headers"
+import { coinBalance } from "@/lib/mandatory-fees"
 
 export default async function ProfilePage() {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) redirect("/")
 
+  const now = new Date()
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
     select: {
       id: true,
       name: true,
-      leagues: { select: { id: true, name: true, adminId: true, homeTeam: true } },
+      leagues: { select: {
+        id: true, name: true, adminId: true, homeTeam: true, closedAt: true, archivedAt: true, mandatoryFee: true,
+        matchDays: { where: { mandatoryFee: true, status: "OPEN", deadline: { gt: now }, OR: [{ opensAt: null }, { opensAt: { lte: now } }] }, take: 1, select: { id: true } },
+      } },
       memberships: { select: { leagueId: true, teamName: true } },
     }
   })
@@ -33,12 +38,12 @@ export default async function ProfilePage() {
 
   const cookieStore = await cookies()
   const lastLeagueId = cookieStore.get("lastLeagueId")?.value
-  const activeLeague = user.leagues.find(l => l.id === lastLeagueId) || user.leagues[0]
+  const activeLeague = user.leagues.find(l => l.id === lastLeagueId && !l.archivedAt) || user.leagues.find(l => !l.closedAt)
   const teamsByLeague = new Map(user.memberships.map(member => [member.leagueId, member.teamName]))
 
-  const [scoredBets, balance] = await Promise.all([
+  const [scoredBets, globalCoins] = await Promise.all([
     prisma.bet.groupBy({ by: ["pointsEarned"], where: { userId: user.id, pointsEarned: { not: null } }, _count: { _all: true } }),
-    prisma.ledger.aggregate({ where: { userId: user.id }, _sum: { amount: true } }),
+    coinBalance(user.id),
   ])
   let totalPoints = 0
   let totalBets = 0
@@ -51,7 +56,6 @@ export default async function ProfilePage() {
     if (points === 3) exactHits += _count._all
     if (points > 0) winnerHits += _count._all
   }
-  const globalCoins = balance._sum.amount || 0
   const accuracy = totalBets ? Math.round(exactHits / totalBets * 100) : 0
   const winnerAccuracy = totalBets ? Math.round(winnerHits / totalBets * 100) : 0
 
@@ -116,6 +120,7 @@ export default async function ProfilePage() {
                   {user.leagues.map(league => {
                     const isAdmin = league.adminId === user.id
                     const teamName = teamsByLeague.get(league.id) || league.homeTeam
+                    const hasMandatoryFee = league.mandatoryFee || league.matchDays.length > 0
 
                     return (
                       <div key={league.id} className="border-[3px] border-black p-4 bg-gray-50 flex flex-col gap-4 min-w-0">
@@ -130,14 +135,16 @@ export default async function ProfilePage() {
                         </div>
 
                         <div className="flex flex-col gap-2">
-                          <Link href={`/league/${league.id}`}>
-                            <Button variant="primary" className="w-full">Vai al Campionato</Button>
+                          <Link href={`/league/${league.id}${league.closedAt ? "/finale" : ""}`}>
+                            <Button variant="primary" className="w-full">{league.closedAt ? "Classifiche finali" : "Vai al Campionato"}</Button>
                           </Link>
 
-                          {isAdmin ? (
+                          {!league.closedAt && (isAdmin ? (
                             <div className="space-y-4 mt-4 border-t-[2px] border-dashed border-gray-300 pt-4">
                               <DeleteLeagueForm leagueId={league.id} leagueName={league.name} />
                             </div>
+                          ) : hasMandatoryFee ? (
+                            <p className="text-xs font-bold text-gray-700">Puoi lasciare il campionato quando la quota obbligatoria è disattivata e sono scadute le giornate a quota obbligatoria già aperte.</p>
                           ) : (
                             <form action={async () => {
                               "use server"
@@ -145,7 +152,7 @@ export default async function ProfilePage() {
                             }}>
                               <Button variant="destructive" type="submit" className="w-full mt-2">Abbandona Campionato</Button>
                             </form>
-                          )}
+                          ))}
                         </div>
                       </div>
                     )
@@ -179,7 +186,7 @@ export default async function ProfilePage() {
           </div>
         </div>
       </main>
-      <BottomNav leagueId={activeLeague?.id} />
+      <BottomNav leagueId={activeLeague?.id} finished={!!activeLeague?.closedAt} />
     </div>
   )
 }

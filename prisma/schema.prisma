@@ -77,6 +77,10 @@ model League {
   homeTeam      String
   hasOddTeams   Boolean   @default(false)
   coinName      String    @default("Coin")
+  mandatoryFee  Boolean   @default(false)
+  registrationsClosed Boolean @default(false)
+  closedAt      DateTime?
+  archivedAt    DateTime?
   
   users         User[]         @relation("LeagueMembers")
   members       LeagueMember[]
@@ -115,6 +119,7 @@ model MatchDay {
   status        String    @default("OPEN") // OPEN, CLOSED, SCORED
   restingTeam   String?
   coinDrawSeed  String?   // Random seed reused for every payout recalculation
+  mandatoryFee  Boolean   @default(false)
   
   matches       Match[]
   ledgers       Ledger[]
@@ -203,6 +208,7 @@ model LeagueMember {
   leagueId  String
   league    League   @relation(fields: [leagueId], references: [id], onDelete: Cascade)
   teamName  String
+  activeSince DateTime @default(now())
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

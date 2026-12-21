@@ -17,14 +17,15 @@ export default async function LeagueLayout({
   }
 
   // Security: enforce membership on all /league/[id]/* routes
-  if (!await getLeagueForMember(id, session.user.id)) {
+  const league = await getLeagueForMember(id, session.user.id)
+  if (!league) {
     redirect("/")
   }
 
   return (
     <>
-      <LastLeagueTracker leagueId={id} />
-      <BottomNav leagueId={id} />
+      {!league.closedAt && <LastLeagueTracker leagueId={id} />}
+      <BottomNav leagueId={id} finished={!!league.closedAt} />
       {children}
     </>
   )

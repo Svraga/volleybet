@@ -22,6 +22,7 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
 
   const league = await getLeagueForMember(id, userId)
   if (!league) redirect("/")
+  if (league.closedAt) redirect(`/league/${id}/finale`)
 
   const isAdmin = league.adminId === userId
   const matchdays = getDashboardMatchdays(league.id)
@@ -31,7 +32,7 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
       <div id="tour-welcome" className="w-full max-w-4xl flex justify-between items-center mb-8 gap-4 flex-wrap">
         <div className="flex min-w-0 max-w-full items-center gap-3">
           <h1 className="min-w-0 truncate text-xl md:text-2xl font-bold uppercase bg-white border-[4px] border-black shadow-brutal px-4 py-2 inline-block -rotate-1">{league.name}</h1>
-          <LeagueRules coinName={league.coinName} />
+          <LeagueRules coinName={league.coinName} mandatoryFee={league.mandatoryFee} />
         </div>
 
         <div className="flex gap-4 items-center">
@@ -54,7 +55,7 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
 
         <div className="w-full space-y-8">
           <Suspense fallback={<DashboardMatchdaysFallback />}>
-            <DashboardMatchdays leagueId={league.id} isAdmin={isAdmin} matchdays={matchdays} />
+            <DashboardMatchdays leagueId={league.id} leagueVersion={league.updatedAt.getTime()} isAdmin={isAdmin} matchdays={matchdays} />
           </Suspense>
 
           <Link href={`/league/${league.id}/predictions`} className="block border-[3px] border-black bg-white p-4 shadow-brutal hover:bg-yellow-100">
@@ -64,11 +65,11 @@ export default async function LeagueDashboardPage({ params }: { params: Promise<
 
           <DashboardTopThree leagueId={league.id} />
 
-          <div id="tour-invite" className="w-full min-w-0 bg-white border-[3px] border-black shadow-brutal px-4 py-4 flex flex-col items-center justify-center text-center">
+          {league.registrationsClosed ? <p className="border-[3px] border-black bg-white p-4 text-center font-black uppercase shadow-brutal">Iscrizioni chiuse</p> : <div id="tour-invite" className="w-full min-w-0 bg-white border-[3px] border-black shadow-brutal px-4 py-4 flex flex-col items-center justify-center text-center">
             <span className="font-bold text-gray-500 uppercase text-xs mb-1">Codice Invito Lega</span>
             <code className="block w-full min-w-0 break-all text-base font-black tracking-wider leading-relaxed select-all sm:text-lg md:text-xl">{league.inviteCode}</code>
             <CopyInviteButton code={league.inviteCode} />
-          </div>
+          </div>}
         </div>
       </div>
     </main>

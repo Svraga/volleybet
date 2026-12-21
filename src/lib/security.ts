@@ -42,7 +42,7 @@ export async function requireLeagueMember(leagueId: string, userId: string) {
 // All mutations take this PostgreSQL row lock before reading state. READ COMMITTED
 // lets a waiter see the previous writer's committed state when the lock is acquired.
 export async function withLeagueTransaction<T>(
-  leagueId: string, userId: string, access: "member" | "admin" | "join",
+  leagueId: string, userId: string, access: "member" | "admin" | "join" | "archive",
   operation: (tx: Prisma.TransactionClient, league: League) => Promise<T>,
 ): Promise<T> {
   requireId(leagueId)
@@ -50,14 +50,16 @@ export async function withLeagueTransaction<T>(
   // Reject outsiders before contending with legitimate writes; recheck under lock.
   const preliminary = await prisma.league.findUnique({ where: { id: leagueId } })
   if (!preliminary) throw new Error("Campionato non trovato")
-  if (access === "admin" && preliminary.adminId !== userId) throw new Error("Unauthorized")
+  const adminOnly = access === "admin" || access === "archive"
+  if (adminOnly && preliminary.adminId !== userId) throw new Error("Unauthorized")
   if (access === "member") await requireLeagueMember(leagueId, userId)
   return prisma.$transaction(async tx => {
     const locked = await tx.league.updateMany({ where: { id: leagueId }, data: { updatedAt: new Date() } })
     if (locked.count !== 1) throw new Error("Campionato non trovato")
     const league = await tx.league.findUnique({ where: { id: leagueId } })
     if (!league) throw new Error("Campionato non trovato")
-    if (access === "admin" && league.adminId !== userId) throw new Error("Unauthorized")
+    if (adminOnly && league.adminId !== userId) throw new Error("Unauthorized")
+    if (league.closedAt && access !== "archive" && access !== "join") throw new Error("Il campionato è concluso")
     if (access === "member") {
       const member = await tx.user.findFirst({ where: { id: userId, leagues: { some: { id: leagueId } } }, select: { id: true } })
       if (!member) throw new Error("Forbidden: Non appartieni a questa lega (403)")

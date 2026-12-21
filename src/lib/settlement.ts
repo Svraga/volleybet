@@ -6,6 +6,7 @@ import { formText } from "@/lib/security"
 import { predictionPoints } from "@/lib/scoring"
 import { splitWholeCoins } from "@/lib/payouts"
 import { recordAudit } from "@/lib/audit"
+import { mandatoryFeeReason, postMandatoryFees } from "@/lib/mandatory-fees"
 
 // Shared settlement for authenticated admin actions and the maintenance command.
 // The caller must hold the league row lock for the entire transaction.
@@ -90,15 +91,19 @@ export async function settleMatchDay(tx: Prisma.TransactionClient, leagueId: str
   }
 
   // 3. Calculate total pool from entry fee ledgers
+  if (matchDay.mandatoryFee && !isRescore) await postMandatoryFees(tx, { leagueId, matchDayId })
   const betLedgers = await tx.ledger.findMany({
     where: { leagueId, matchDayId: matchDay.id, amount: { lt: 0 } }
   })
 
   const feesByUser: Record<string, number> = {}
+  const absenceFees: Record<string, number> = {}
   for (const fee of betLedgers) {
     if (fee.kind === "ADJUSTMENT") continue
     if (!Number.isSafeInteger(fee.amount)) throw new Error("Le quote devono essere espresse in coin interi")
-    feesByUser[fee.userId] = (feesByUser[fee.userId] || 0) + Math.abs(fee.amount)
+    const fees = matchDay.mandatoryFee && !(fee.userId in userPoints) && fee.reason.startsWith(mandatoryFeeReason)
+      ? absenceFees : feesByUser
+    fees[fee.userId] = (fees[fee.userId] || 0) + Math.abs(fee.amount)
   }
   // Refund legacy fees without predictions instead of donating them to other players.
   for (const [uid, spent] of Object.entries(feesByUser)) {
@@ -107,25 +112,19 @@ export async function settleMatchDay(tx: Prisma.TransactionClient, leagueId: str
     })
   }
   const totalPool = Object.entries(feesByUser).reduce((sum, [uid, spent]) => uid in userPoints ? sum + spent : sum, 0)
+    + Object.values(absenceFees).reduce((sum, spent) => sum + spent, 0)
 
   if (totalPool > 0) {
     const usersWithBets = Object.keys(userPoints).filter(uid => feesByUser[uid] > 0)
-    const allZeros = usersWithBets.length > 0 && usersWithBets.every(uid => userPoints[uid] === 0)
+    const allZeros = usersWithBets.every(uid => userPoints[uid] === 0)
 
     if (allZeros) {
       // Refund everyone exactly what they spent
-      for (const uid of usersWithBets) {
-        const spent = feesByUser[uid]
-        if (spent > 0) {
-          credits.push({
-            userId: uid,
-            leagueId,
-            matchDayId: matchDay.id,
-            amount: spent,
-            kind: "REFUND",
-            reason: "Refund (Everyone scored 0)"
-          })
-        }
+      for (const [uid, spent] of [...usersWithBets.map(uid => [uid, feesByUser[uid]] as const), ...Object.entries(absenceFees)]) {
+        credits.push({
+          userId: uid, leagueId, matchDayId: matchDay.id, amount: spent,
+          kind: "REFUND", reason: "Refund (Everyone scored 0)"
+        })
       }
     } else if (usersWithBets.length > 0) {
       // Group by points descending
