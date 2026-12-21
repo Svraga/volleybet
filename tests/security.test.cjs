@@ -65,9 +65,9 @@ function world() {
     actor: 'player', sessionCalls: 0, bets: [], ledgers: [], logs: [], notifications: [],
     team: 'A', nextId: 0, beforeTransaction: null, beforeMatchdayRead: null,
     league: { id: 'league', adminId: 'admin', name: 'Test', homeTeam: 'A', coinName: 'Coin', updatedAt: new Date(),
-      inviteCode: 'VOLLEY-' + '1'.repeat(32), teams: ['A', 'B', 'C', 'D'].map(name => ({ name })) },
+      inviteCode: 'VOLLEY-' + '1'.repeat(32), mandatoryFee: false, teams: ['A', 'B', 'C', 'D'].map(name => ({ name })) },
     md: { id: 'day', leagueId: 'league', number: 1, status: 'OPEN',
-      deadline: new Date(Date.now() + 3600000), restingTeam: null },
+      deadline: new Date(Date.now() + 3600000), opensAt: null, restingTeam: null, mandatoryFee: false },
     matches: [{ id: 'm1', matchDayId: 'day', teamA: 'A', teamB: 'B' },
       { id: 'm2', matchDayId: 'day', teamA: 'C', teamB: 'D' }],
   };
@@ -82,6 +82,7 @@ function world() {
     if (value && typeof value === 'object') {
       if ('lt' in value) return row[key] < value.lt;
       if ('gt' in value) return row[key] > value.gt;
+      if ('lte' in value) return row[key] != null && row[key] <= value.lte;
       if ('contains' in value) return String(row[key]).includes(value.contains);
       if ('in' in value) return value.in.includes(row[key]);
       if ('not' in value) return row[key] !== value.not;
@@ -171,7 +172,9 @@ async function call(fn, ...args) {
 
 function hardenWorld(w, clone, snapshot, add, matchWhere) {
   w.active = new Set(['admin', 'player']);
-  w.memberships = new Map([['player', 'A'], ['admin', 'A']]);
+  w.memberships = new Map(['player', 'admin'].map(userId => [userId, {
+    id: `member-${userId}`, userId, leagueId: w.league.id, teamName: 'A', activeSince: new Date(0),
+  }]));
   w.events = [];
   w.rate = new Map();
   w.db.league.updateMany = async ({ where }) => {
@@ -187,8 +190,21 @@ function hardenWorld(w, clone, snapshot, add, matchWhere) {
   };
   w.db.user.findFirst = async ({ where }) => w.active.has(where.id) ? { id: where.id, name: where.id } : null;
   w.db.user.update = async ({ where, data }) => { if (data.leagues?.disconnect) w.active.delete(where.id); return { id: where.id }; };
-  w.db.leagueMember.findUnique = async ({ where }) => w.memberships.has(where.userId_leagueId.userId) ? { teamName: w.memberships.get(where.userId_leagueId.userId) } : null;
-  w.db.leagueMember.create = async ({ data }) => { w.memberships.set(data.userId, data.teamName); return data; };
+  w.db.leagueMember.findUnique = async ({ where }) => {
+    const { userId, leagueId } = where.userId_leagueId;
+    const member = w.memberships.get(userId);
+    return member?.leagueId === leagueId ? clone(member) : null;
+  };
+  w.db.leagueMember.create = async ({ data }) => {
+    const member = { id: `member-${data.userId}`, ...clone(data) };
+    w.memberships.set(member.userId, member);
+    return clone(member);
+  };
+  w.db.leagueMember.update = async ({ where, data }) => {
+    const member = Array.from(w.memberships.values()).find(row => row.id === where.id);
+    assert.ok(member, `Unknown league member: ${where.id}`);
+    return clone(Object.assign(member, clone(data)));
+  };
   w.db.team.findFirst = async ({ where }) => w.league.teams.find(t => t.name === where.name) ?? null;
   const readDay = async ({ where }) => {
     w.events.push('day-read');
@@ -197,7 +213,8 @@ function hardenWorld(w, clone, snapshot, add, matchWhere) {
   };
   w.db.matchDay.findFirst = readDay;
   w.db.matchDay.findUnique = readDay;
-  w.db.matchDay.count = async () => 1;
+  w.db.matchDay.count = async ({ where: { OR, ...where } }) =>
+    Number(matchWhere(w.md, where) && (!OR || OR.some(condition => matchWhere(w.md, condition))));
   w.db.matchDay.aggregate = async () => ({ _max: { number: w.md.number } });
   w.db.matchDay.create = async ({ data }) => { w.createdDay = data; return data; };
   w.db.matchDay.delete = async () => { w.deletedDay = true; };
@@ -261,14 +278,24 @@ test('match configuration accepts bounded valid input and rejects unknown or dup
 });
 test('S05: existing membership cannot change team, including after leave and rejoin', async () => {
   const w = world(), actions = load('src/actions/league.ts', w);
+  const rateLimitQuery = w.db.$queryRaw;
+  w.db.$queryRaw = async (query, ...values) => {
+    if (Array.isArray(query)) return rateLimitQuery(query, ...values);
+    assert.match(query.text, /day\."mandatoryFee"/);
+    assert.ok(query.values.includes('league'));
+    assert.ok(query.values.includes('player'));
+    return [];
+  };
   const joining = teamName => form({ inviteCode: w.league.inviteCode, teamName });
   assert.match((await actions.joinLeague(null, joining('C'))).error, /squadra/);
   await call(actions.leaveLeague, 'league');
   assert.equal(w.active.has('player'), false);
-  assert.equal(w.memberships.get('player'), 'A');
+  assert.equal(w.memberships.get('player').teamName, 'A');
   assert.match((await actions.joinLeague(null, joining('C'))).error, /squadra/);
   await call(actions.joinLeague, null, joining('A'));
   assert.equal(w.active.has('player'), true);
+  assert.equal(w.memberships.get('player').teamName, 'A');
+  assert.ok(w.memberships.get('player').activeSince.getTime() > 0);
 });
 test('S05: own-team bets and rejoining without a recoverable historical team are rejected', async () => {
   const w = world();
@@ -992,16 +1019,22 @@ test('audit fix: profile accuracy excludes pending predictions', async () => {
 
 test('dashboard renders matchdays and personal balance while the top three is pending', { timeout: 5000 }, async () => {
   const w = world();
+  const { Prisma } = require('@prisma/client');
   const rankingGate = Promise.withResolvers();
   let matchdayReads = 0;
   w.db.user.findUnique = async () => { throw new Error('Dashboard should reuse the membership lookup'); };
-  w.db.ledger.aggregate = async ({ where }) => {
-    assert.equal(where.userId, 'player');
-    assert.equal(where.leagueId, 'league');
-    return { _sum: { amount: -7 } };
-  };
+  let balanceReads = 0;
   let rankingReads = 0;
-  w.db.$queryRaw = async () => {
+  w.db.$queryRaw = async (strings, ...values) => {
+    const query = Prisma.sql(strings, ...values);
+    if (/SELECT COALESCE\(SUM\(amount\), 0\)/.test(query.text)) {
+      assert.ok(query.values.includes('player'));
+      assert.ok(query.values.includes('league'));
+      balanceReads++;
+      return [{ amount: -7 }];
+    }
+    assert.match(query.text, /LIMIT 3\b/);
+    assert.ok(query.values.includes('league'));
     assert.equal(matchdayReads, 1);
     rankingReads++;
     await rankingGate.promise;
@@ -1029,20 +1062,22 @@ test('dashboard renders matchdays and personal balance while the top three is pe
   const bell = await notifications.type(notifications.props);
   assert.equal(bell.props.unreadCount, 25);
   const matchdays = find(tree, 'DashboardMatchdays');
-  const matchdaysTree = await matchdays.type(matchdays.props);
-  assert.equal(find(matchdaysTree, 'Link').props.href, '/league/league/matchday/day');
   const balance = find(tree, 'DashboardBalance');
   const topThree = find(tree, 'DashboardTopThree');
   const entries = find(topThree.type(topThree.props), 'TopThreeEntries');
-  const podium = entries.type(entries.props);
-  const balanceTree = await balance.type(balance.props);
-  assert.equal(balanceTree.props.children[1], -7);
-  rankingGate.resolve();
-  const podiumTree = await podium;
+  const [podiumTree] = await Promise.all([
+    entries.type(entries.props),
+    Promise.all([matchdays.type(matchdays.props), balance.type(balance.props)]).then(([matchdaysTree, balanceTree]) => {
+      assert.equal(find(matchdaysTree, 'Link').props.href, '/league/league/matchday/day');
+      assert.equal(balanceTree.props.children[1], -7);
+      assert.equal(rankingReads, 1);
+    }).finally(() => rankingGate.resolve()),
+  ]);
   assert.equal(podiumTree.props.children[0].props.children[1].props.children[0], 7);
   assert.equal(rankingReads, 1);
   w.actor = 'outsider';
   await assert.rejects(() => dashboard(props), error => error === redirectError);
+  assert.equal(balanceReads, 1);
   assert.equal(rankingReads, 1);
   assert.equal(matchdayReads, 1);
 });
